@@ -29,7 +29,8 @@ export function useTechDashboard() {
 export async function punch(type: 'in' | 'out', qc: QueryClient, refreshUser: () => Promise<unknown>): Promise<{ message: string; outside: boolean }> {
   // Sent when available; required by the server only when the company asks for it.
   let noFix: string | null = null;
-  const pos = await getPosition(6000).catch((e: Error) => {
+  // A cold GPS fix can take 15-20 s when the phone has no recent location and no Wi-Fi / network fix.
+  const pos = await getPosition(20000).catch((e: Error) => {
     noFix = e.message;
     return null;
   });

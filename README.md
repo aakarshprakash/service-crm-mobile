@@ -109,7 +109,21 @@ Set the production API address in `eas.json`, then `npx eas-cli@latest build -p 
 
 ## Versioning
 
-App version `2.1.1` (`app.json` → `version`, Android `versionCode` 211) ships with Servon 2.1. On start the app calls `GET /api/v1/version`; if the API's `min_mobile_version` is newer than the app, technicians see an "update required" banner. Bump both `version` and `versionCode` for every release.
+App version `2.1.1` (`app.json` → `version`, Android `versionCode` 211) ships with Servon 2.1. On start the app calls `GET /api/v1/version`; if the API's `min_mobile_version` is newer than the app, technicians see an "update required" banner. Bump both `version` and `versionCode` for every new APK.
+
+## Over-the-air updates (EAS Update, since 2.4.1)
+
+APKs built on EAS include `expo-updates`. At launch the app checks for an update on its build profile's channel (`preview` for the APK, `production` for the Play Store build), downloads it in the background and runs it on the next launch.
+
+JS-only changes (screens, logic, text) go out without a new APK:
+
+```bash
+npx eas-cli@latest update --channel preview --environment preview --message "What changed"
+```
+
+`runtimeVersion` uses the `appVersion` policy: an update only reaches APKs with the same `version`. So **don't bump `version` for an OTA update**. Bump it (and `versionCode`) and build a new APK when native code changes: a new native library, permissions or other native settings in `app.json`, or an Expo SDK upgrade. Sending JS that needs new native code to an old APK would crash it.
+
+Local Gradle builds (D:\svt) have no channel and are signed with a different key from EAS builds; technicians who installed from expo.dev must get EAS builds.
 
 ## Layout
 

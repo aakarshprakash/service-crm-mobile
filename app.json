@@ -2,7 +2,7 @@
   "expo": {
     "name": "Servon Technician",
     "slug": "servon",
-    "version": "2.4.0",
+    "version": "2.4.1",
     "scheme": "servon",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.servon.technician",
-      "versionCode": 240,
+      "versionCode": 241,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -115,6 +115,12 @@
         "projectId": "44728f11-002b-4409-bd5f-b877946122d5"
       }
     },
-    "owner": "sysnac"
+    "owner": "sysnac",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/44728f11-002b-4409-bd5f-b877946122d5"
+    }
   }
 }
