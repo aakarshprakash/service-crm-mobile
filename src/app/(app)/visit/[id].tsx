@@ -11,6 +11,7 @@ import { discardUpload, enqueueSignature, forgetCapture, rememberCapture, retryA
 import { fieldError, isGone, useApiMutation, useLookups, useMyParts, useNow } from '@/lib/hooks';
 import { label, METHOD_LABEL, money, qty, toMajor, toMinor } from '@/lib/format';
 import { tryPosition } from '@/lib/location';
+import { useBillPreview } from '@/lib/billPreview';
 import type { InventoryItem, Invoice, Job, Payment, Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Banner, BottomBar, Button, Card, Empty, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Row, Screen, Segmented, Sheet, Stepper, type IconName } from '@/components/ui';
@@ -422,6 +423,12 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const gstBill = isGst ?? billing?.job_bills !== 'non_gst';
   // Chosen when the bill is first made. After that it may already be with the customer, so accounts change it.
   const chooseBillType = !!billing?.gst_registered && !job.invoice;
+  // GST inclusive / exclusive: chosen with a new bill (starting from Settings → GST); an existing bill keeps its own.
+  // Servers from before job GST styles don't send job_prices, and their job bills always include GST.
+  const styleKnown = billing?.job_prices !== undefined;
+  const [inclusiveChoice, setInclusiveChoice] = useState<boolean | null>(null);
+  const inclusive = job.invoice ? job.invoice.prices_include_gst !== false : inclusiveChoice ?? billing?.job_prices !== 'before_gst';
+  const billIsGst = job.invoice ? !!job.invoice.is_gst : chooseBillType && gstBill;
   const cancelling = form.status === 'cancelled';
   const partsOnVisit = visit.inventory_usage?.length ?? 0;
   // Parts added or removed on the Parts step update the charge; this form stays open between steps.
@@ -441,7 +448,15 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const savedPhotos = visit.images?.filter((i) => i.type !== 'signature') ?? [];
   const [waitingUploads, setWaitingUploads] = useState(false);
   const total = cancelling ? 0 : toMinor(form.labour_charge) + toMinor(form.spare_charge);
-  const due = cancelling ? 0 : total + previousBalance;
+  // GST on top: the server works out the exact total, so the amount collected matches the invoice to the paisa.
+  const onTop = styleKnown && billIsGst && !inclusive && !cancelling && total > 0;
+  const preview = useBillPreview(
+    visit.id,
+    { labour_charge: toMinor(form.labour_charge), spare_charge: toMinor(form.spare_charge), is_gst: chooseBillType ? gstBill : null, prices_include_gst: chooseBillType && styleKnown ? inclusive : null },
+    onTop,
+  );
+  const addedGst = onTop ? preview.data?.visit_tax ?? 0 : 0;
+  const due = cancelling ? 0 : onTop && preview.data ? preview.data.due : total + previousBalance;
   const collects = ['cash', 'upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
   const collected = form.amount_collected === '' ? due : toMinor(form.amount_collected);
   const set = (k: keyof typeof form, v: string) => {
@@ -472,6 +487,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         amount_collected: !cancelling && collects ? collected : 0,
         payment_reference: cancelling ? null : form.payment_reference || null,
         is_gst: !cancelling && chooseBillType ? gstBill : null,
+        prices_include_gst: !cancelling && chooseBillType && styleKnown && gstBill ? inclusive : null,
         ...(pos ?? {}),
       });
     },
@@ -504,6 +520,11 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
 
   /** The same rules the server applies, checked before the review so it shows only a form that will go through. */
   const review = () => {
+    if (onTop && !preview.data) {
+      toast.error(preview.error ? 'Couldn’t work out the GST. Check your connection and try again.' : 'Working out the GST, one moment…');
+      if (preview.error) void preview.refetch();
+      return;
+    }
     const problems: Record<string, string> = {};
     const summary = form.service_summary.trim();
     if (form.status === 'completed' && !form.action_taken_id) problems.action_taken_id = 'Select the action taken.';
@@ -583,7 +604,8 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
               ) : (
                 <Muted>Nothing to collect.</Muted>
               )}
-              {(chooseBillType || job.invoice) && total > 0 && <Row k="Bill" v={(chooseBillType ? gstBill : !!job.invoice?.is_gst) ? 'GST bill' : 'Non-GST bill'} />}
+              {onTop && <Row k="Includes GST added on top" v={money(addedGst)} />}
+              {(chooseBillType || job.invoice) && total > 0 && <Row k="Bill" v={billIsGst ? (styleKnown && !inclusive ? 'GST bill · GST on top' : 'GST bill') : 'Non-GST bill'} />}
             </ReviewCard>
           )}
 
@@ -679,15 +701,39 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
               </View>
             </View>
             {chooseBillType && total > 0 && (
-              <Field label="Bill type" error={e('is_gst')} hint={gstBill ? 'Prices include GST, so the customer pays the same. The invoice shows the tax split.' : 'A plain invoice with no tax shown.'}>
+              <Field
+                label="Bill type"
+                error={e('is_gst') ?? e('prices_include_gst')}
+                hint={!gstBill ? 'A plain invoice with no tax shown.' : inclusive ? 'Prices include GST, so the customer pays the same. The invoice shows the tax split.' : 'GST is added on top of the charges. The customer pays the amount due below.'}
+              >
                 <Segmented value={gstBill ? 'gst' : 'non_gst'} onChange={(v) => setIsGst(v === 'gst')} options={[{ value: 'gst', label: 'GST bill' }, { value: 'non_gst', label: 'Non-GST bill' }]} />
+                {gstBill && styleKnown && (
+                  <Segmented
+                    value={inclusive ? 'include' : 'on_top'}
+                    onChange={(v) => {
+                      setInclusiveChoice(v === 'include');
+                      setForm((f) => ({ ...f, amount_collected: '' }));
+                    }}
+                    options={[{ value: 'include', label: 'GST inclusive' }, { value: 'on_top', label: 'GST on top' }]}
+                  />
+                )}
               </Field>
             )}
-            {!!job.invoice && total > 0 && <Muted>This adds to {job.invoice.invoice_number}, a {job.invoice.is_gst ? 'GST' : 'non-GST'} bill.</Muted>}
+            {!!job.invoice && total > 0 && (
+              <Muted>
+                This adds to {job.invoice.invoice_number}, a {job.invoice.is_gst ? 'GST' : 'non-GST'} bill{job.invoice.is_gst && styleKnown && !inclusive ? ' with GST added on top' : ''}.
+              </Muted>
+            )}
             <Card>
-              <Row k="This visit" v={money(total)} />
+              <Row k={onTop ? 'Charges' : 'This visit'} v={money(total)} />
+              {onTop && <Row k="GST added" v={preview.data ? `+ ${money(addedGst)}` : '…'} />}
               {previousBalance > 0 && <Row k="Previous balance" v={money(previousBalance)} vStyle={{ color: colors.amber }} />}
-              <Row k="Amount due" v={money(due)} strong />
+              <Row k="Amount due" v={onTop && !preview.data ? '…' : money(due)} strong />
+              {onTop && !!preview.error && !preview.pending && (
+                <Pressable onPress={() => preview.refetch()} hitSlop={6}>
+                  <Text style={{ color: colors.red, fontSize: 13, marginTop: 4 }}>Couldn’t work out the GST. Tap to try again.</Text>
+                </Pressable>
+              )}
             </Card>
           </>
         )}
