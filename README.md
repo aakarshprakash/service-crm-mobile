@@ -80,7 +80,7 @@ npx expo export --platform android   # bundles the JS, catches Metro errors with
 
 Tools (already installed here): JDK 17 in `D:\tools\jdk17`, Android SDK in `D:\tools\android-sdk` (platform 36, build-tools 36, NDK 27.1, CMake 3.22).
 
-The default server address baked into the APK comes from `EXPO_PUBLIC_API_URL`. For release builds export the live API first (`export EXPO_PUBLIC_API_URL=https://service-crm.peoplenex.online`); otherwise the LAN address in `.env.local` is used. Technicians can change it on the sign-in screen. Delete `android/app/build/generated/assets/react` when you change it so the JS bundle is rebuilt. Then, from Git Bash:
+The default server address baked into the APK comes from `EXPO_PUBLIC_API_URL`. For release builds export the live API first (`export EXPO_PUBLIC_API_URL=https://ajclimatecare.servon.co.in`); otherwise the LAN address in `.env.local` is used. Technicians can change it on the sign-in screen. Delete `android/app/build/generated/assets/react` when you change it so the JS bundle is rebuilt. Then, from Git Bash:
 
 ```bash
 export JAVA_HOME=/d/tools/jdk17 ANDROID_HOME=D:/tools/android-sdk NODE_ENV=production
@@ -123,7 +123,7 @@ npx eas-cli@latest update --channel preview --environment preview --platform and
 
 Publish from an up-to-date `main`. Two things this command guards against:
 
-- **The server address.** `eas update` builds the bundle on this PC, so without `--environment preview` it would take `EXPO_PUBLIC_API_URL` from `.env.local` (a LAN address) and every phone would stop reaching the server. The `preview` environment on expo.dev sets the live address (`https://service-crm.peoplenex.online`) and wins over `.env.local`.
+- **The server address.** `eas update` builds the bundle on this PC, so without `--environment preview` it would take `EXPO_PUBLIC_API_URL` from `.env.local` (a LAN address) and every phone would stop reaching the server. The `preview` environment on expo.dev sets the live address (`https://ajclimatecare.servon.co.in`) and wins over `.env.local`.
 - **`dist/`.** `eas update` empties its output folder before bundling, and the default is `dist/`, where the APKs are kept. `--input-dir .expo/eas-update` bundles into the (gitignored) `.expo/` cache instead.
 
 `runtimeVersion` uses the `appVersion` policy: an update only reaches APKs with the same `version`. So **don't bump `version` for an OTA update**. Bump it (and `versionCode`) and build a new APK when native code changes: a new native library, permissions or other native settings in `app.json`, or an Expo SDK upgrade. Sending JS that needs new native code to an old APK would crash it.
