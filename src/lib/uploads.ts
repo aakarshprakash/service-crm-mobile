@@ -374,7 +374,8 @@ async function uploadOne(item: UploadItem) {
       fieldName: target.field,
       mimeType: target.mime,
       parameters: target.params,
-      headers: authHeaders(),
+      // The queue item's id: a retry after a stalled or dropped upload gets the first upload back, not a copy.
+      headers: { ...authHeaders(), 'Idempotency-Key': item.id },
       signal: controller.signal,
       onProgress: ({ bytesSent, totalBytes }) => {
         lastProgress = Date.now();
@@ -388,7 +389,7 @@ async function uploadOne(item: UploadItem) {
     } else if (result.status === 401) {
       // Token expired: keep the file and try again after the technician signs in.
       patch(item.id, { status: 'queued', progress: 0, nextAt: Date.now() + 60_000 });
-    } else if (result.status === 408 || result.status === 429 || result.status >= 500) {
+    } else if (result.status === 408 || result.status === 409 || result.status === 429 || result.status >= 500) {
       retryLater(result.status === 429 ? 'Server busy, retrying…' : 'Server error, retrying…');
     } else {
       // 4xx: the server refused this file (closed visit, too large, not an image…).
