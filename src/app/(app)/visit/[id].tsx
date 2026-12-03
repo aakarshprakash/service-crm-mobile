@@ -275,8 +275,9 @@ function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   // From the technician's own parts, or a search of the branch's stock.
-  const [picked, setPicked] = useState<{ item: Pick<InventoryItem, 'id' | 'code' | 'name' | 'unit_of_measure' | 'unit_price'>; source: 'technician' | 'branch'; available: number } | null>(null);
+  const [picked, setPicked] = useState<{ item: Pick<InventoryItem, 'id' | 'code' | 'name' | 'type' | 'unit_of_measure' | 'unit_price'>; source: 'technician' | 'branch'; available: number } | null>(null);
   const [quantity, setQuantity] = useState('1');
+  const [price, setPrice] = useState('');
   const mine = useMyParts();
   useEffect(() => {
     const t = setTimeout(() => setDebounced(search.trim()), 300);
@@ -291,12 +292,14 @@ function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
     qc.invalidateQueries({ queryKey: ['visit', String(visit.id)] });
     qc.invalidateQueries({ queryKey: ['my-parts'] });
   };
-  const add = useApiMutation(() => api.post(`/visits/${visit.id}/spares`, { item_id: picked!.item.id, quantity: Number(quantity), source: picked!.source }), {
+  const unitPrice = toMinor(price) || picked?.item.unit_price || 0;
+  const add = useApiMutation(() => api.post(`/visits/${visit.id}/spares`, { item_id: picked!.item.id, quantity: Number(quantity), source: picked!.source, unit_price: unitPrice }), {
     toastValidation: true,
     onSuccess: () => {
       setPicked(null);
       setSearch('');
       setQuantity('1');
+      setPrice('');
       refresh();
     },
   });
@@ -330,7 +333,7 @@ function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
       {!!mine.data?.stock.length && (
         <Card title="Your parts" padded={false}>
           {mine.data.stock.map((p, i) => (
-            <Pressable key={p.id} onPress={() => { setSearch(''); setPicked({ item: p.item!, source: 'technician', available: p.quantity }); setQuantity('1'); }} style={({ pressed }) => ({ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, backgroundColor: pressed ? colors.bg : 'transparent' })}>
+            <Pressable key={p.id} onPress={() => { setSearch(''); setPicked({ item: p.item!, source: 'technician', available: p.quantity }); setQuantity('1'); setPrice(toMajor(p.item?.unit_price)); }} style={({ pressed }) => ({ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, backgroundColor: pressed ? colors.bg : 'transparent' })}>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontWeight: '600', color: colors.text }}>{p.item?.name}</Text>
                 <Muted>{p.item?.code} · {money(p.item?.unit_price)}</Muted>
@@ -341,23 +344,27 @@ function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
         </Card>
       )}
 
-      <Field label="Or take from branch stock">
+      <Field label="Search for a part">
         <Input value={search} onChangeText={(v) => { setSearch(v); setPicked(null); }} placeholder="Search by code or name" />
       </Field>
       {picked ? (
         <Card>
           <Text style={{ fontWeight: '700', color: colors.text }}>{picked.item.name}</Text>
           <Muted>
-            {picked.item.code} · {money(picked.item.unit_price)} · {qty(picked.available)} {picked.item.unit_of_measure} {picked.source === 'technician' ? 'with you' : 'at your branch'}
+            {picked.item.code} ·{' '}
+            {picked.item.type === 'common' ? 'No stock needed — always available' : `${qty(picked.available)} ${picked.item.unit_of_measure} ${picked.source === 'technician' ? 'with you' : 'at your branch'}`}
           </Muted>
           <View style={{ gap: 10, marginTop: 12 }}>
+            <Field label={`Price (${picked.item.unit_of_measure})`} error={fieldError(add.error, 'unit_price')}>
+              <Input value={price} onChangeText={(v) => setPrice(v.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" />
+            </Field>
             <Field label={`Quantity (${picked.item.unit_of_measure})`} error={fieldError(add.error, 'quantity')}>
               <Stepper
                 value={quantity}
                 onChange={setQuantity}
                 step={picked.item.unit_of_measure === 'nos' ? 1 : 0.5}
                 decimals={picked.item.unit_of_measure === 'nos' ? 0 : 3}
-                max={Math.max(picked.available, picked.item.unit_of_measure === 'nos' ? 1 : 0.5)}
+                max={picked.item.type === 'common' ? 100000 : Math.max(picked.available, picked.item.unit_of_measure === 'nos' ? 1 : 0.5)}
               />
             </Field>
             <Button title={`Add ${quantity || 0} ${picked.item.unit_of_measure}`} icon="add" loading={add.isPending} disabled={!Number(quantity)} onPress={() => add.mutate(undefined)} />
@@ -373,15 +380,22 @@ function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
             ) : (
               items.data.data.map((it, i) => {
                 const stock = Number(it.stock_total ?? 0);
+                const isCommon = it.type === 'common';
+                const available = isCommon || stock > 0;
                 return (
-                  <Pressable key={it.id} disabled={stock <= 0} onPress={() => { Keyboard.dismiss(); setPicked({ item: it, source: 'branch', available: stock }); }} style={{ padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, opacity: stock > 0 ? 1 : 0.5, flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
+                  <Pressable
+                    key={it.id}
+                    disabled={!available}
+                    onPress={() => { Keyboard.dismiss(); setPicked({ item: it, source: 'branch', available: stock }); setPrice(toMajor(it.unit_price)); }}
+                    style={{ padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, opacity: available ? 1 : 0.5, flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}
+                  >
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontWeight: '600', color: colors.text }}>{it.name}</Text>
                       <Muted>
                         {it.code} · {money(it.unit_price)}
                       </Muted>
                     </View>
-                    <Text style={{ color: stock > 0 ? colors.muted : colors.red, fontSize: 13 }}>{stock > 0 ? `${qty(stock)} ${it.unit_of_measure}` : 'Out of stock'}</Text>
+                    <Text style={{ color: isCommon ? colors.brand : stock > 0 ? colors.muted : colors.red, fontSize: 13 }}>{isCommon ? 'Always available' : stock > 0 ? `${qty(stock)} ${it.unit_of_measure}` : 'Out of stock'}</Text>
                   </Pressable>
                 );
               })
