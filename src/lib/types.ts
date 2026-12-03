@@ -82,7 +82,7 @@ export interface MyPart {
   id: number;
   item_id: number;
   quantity: number;
-  item?: { id: number; code: string; name: string; type: 'spare' | 'consumable'; unit_of_measure: string; unit_price: number };
+  item?: { id: number; code: string; name: string; type: 'spare' | 'consumable' | 'common'; unit_of_measure: string; unit_price: number };
 }
 
 export interface MyPartMove {
@@ -252,7 +252,7 @@ export interface InventoryItem {
   id: number;
   code: string;
   name: string;
-  type: 'spare' | 'consumable';
+  type: 'spare' | 'consumable' | 'common';
   unit_of_measure: string;
   unit_price: number;
   stock_total?: number | string | null;
