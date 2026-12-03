@@ -106,7 +106,7 @@ function AddExpense({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const jobs = useQuery({ queryKey: ['tech-jobs-recent'], queryFn: () => api.get<Paginated<Job>>('/jobs', { per_page: 15 }).then((r) => r.data) });
-  const [form, setForm] = useState({ expense_category_id: 0, amount: '', claim_date: today(), paid_from: 'cash_in_hand' as 'cash_in_hand' | 'own_money', job_id: 0, description: '' });
+  const [form, setForm] = useState({ expense_category_id: 0, amount: '', claim_date: today(), paid_from: 'own_money' as 'cash_in_hand' | 'own_money', job_id: 0, description: '' });
   const [receipt, setReceipt] = useState<string | null>(null);
   const [pickJob, setPickJob] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));

@@ -53,6 +53,12 @@ export default function Cash() {
           <Row k="Submitted" v={money(s.close.amount_confirmed)} />
           <Badge text={s.close.status} />
         </Card>
+      ) : s.expected_in_hand < 0 ? (
+        <Card title="This day can’t be closed yet" style={{ backgroundColor: colors.amberSoft, borderColor: colors.amberBorder }}>
+          <Text style={{ color: colors.amber }}>
+            Your expenses are more than the cash you collected. Under My expenses, long-press the claim to withdraw it, then add it again as “My own money”. If you can’t withdraw it, ask the office.
+          </Text>
+        </Card>
       ) : (
         <Card title="Close this day">
           <View style={{ gap: 12 }}>
