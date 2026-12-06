@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/Text';
 import { useQuery } from '@tanstack/react-query';
@@ -12,20 +12,25 @@ import { colors } from '@/components/theme';
 
 interface CashCloseRow { id: number; close_date: string; expected_in_hand: number; amount_confirmed: number; status: string }
 
-/** End-of-day cash close: what you should be holding, and confirm what you hand over. */
+/** End-of-day cash close: what you hand over, or what the office owes you, and confirm it. */
 export default function Cash() {
   const [day, setDay] = useState(today());
   const q = useQuery({ queryKey: ['my-cash', day], queryFn: () => api.get<Envelope<CashSummary>>('/accounts/cash-summary', { date: day }).then((r) => r.data) });
   const history = useQuery({ queryKey: ['my-closes'], queryFn: () => api.get<Paginated<CashCloseRow>>('/accounts/cash-close', { per_page: 10 }) });
-  const [declared, setDeclared] = useState('');
+  // What they typed; until then, the amount due.
+  const [typed, setTyped] = useState<string | null>(null);
   const [remarks, setRemarks] = useState('');
   const s = q.data;
-  useEffect(() => setDeclared(s ? toMajor(s.expected_in_hand) || '0' : ''), [s?.expected_in_hand, s?.date]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Below zero the office owes you: there is nothing to hand over.
+  const due = Math.max(0, s?.expected_in_hand ?? 0);
+  const owed = Math.max(0, -(s?.expected_in_hand ?? 0));
+  const declared = typed ?? (toMajor(due) || '0');
   const submit = useApiMutation(() => api.post('/accounts/cash-close', { date: day, amount_confirmed: toMinor(declared), remarks: remarks || null }), {
     invalidate: [['my-cash'], ['my-closes'], ['tech-dashboard']],
+    onSuccess: () => setTyped(null),
     toastValidation: false,
   });
-  const differs = s && toMinor(declared) !== s.expected_in_hand;
+  const differs = s && toMinor(declared) !== due;
 
   if (q.isPending) return <Loading />;
   if (!s) return <ErrorView error={q.error} onRetry={q.refetch} />;
@@ -35,7 +40,7 @@ export default function Cash() {
       {s.pending_dates.length > 0 && s.pending_dates[0] !== day && (
         <Card style={{ backgroundColor: colors.amberSoft, borderColor: colors.amberBorder }}>
           <Text style={{ color: colors.amber, fontWeight: '600' }}>Earlier days are still open: {s.pending_dates.map(date).join(', ')}.</Text>
-          <Button title={`Close ${date(s.pending_dates[0])} first`} variant="secondary" size="sm" style={{ marginTop: 10 }} onPress={() => setDay(s.pending_dates[0]!)} />
+          <Button title={`Close ${date(s.pending_dates[0])} first`} variant="secondary" size="sm" style={{ marginTop: 10 }} onPress={() => { setDay(s.pending_dates[0]!); setTyped(null); }} />
         </Card>
       )}
       <Card title={`Cash for ${date(day)}`}>
@@ -43,9 +48,14 @@ export default function Cash() {
         <Row k="Cash collected" v={money(s.cash)} />
         <Row k="Cheques collected" v={money(s.cheque)} />
         <Row k="UPI / bank (no hand-over)" v={money(s.digital)} vStyle={{ color: colors.muted }} />
-        {!!s.expenses && <Row k="Expenses paid from cash" v={`− ${money(s.expenses)}`} vStyle={{ color: colors.red }} />}
+        {!!s.advances && <Row k="Paid by the office" v={money(s.advances)} />}
+        {!!s.expenses && <Row k="Expenses" v={`− ${money(s.expenses)}`} vStyle={{ color: colors.red }} />}
         <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
-        <Row k="You should be holding" v={money(s.expected_in_hand)} strong />
+        {owed ? (
+          <Row k="The office owes you" v={money(owed)} strong vStyle={{ color: colors.amber }} />
+        ) : (
+          <Row k="To hand over" v={money(due)} strong />
+        )}
       </Card>
 
       {s.close ? (
@@ -53,17 +63,14 @@ export default function Cash() {
           <Row k="Submitted" v={money(s.close.amount_confirmed)} />
           <Badge text={s.close.status} />
         </Card>
-      ) : s.expected_in_hand < 0 ? (
-        <Card title="This day can’t be closed yet" style={{ backgroundColor: colors.amberSoft, borderColor: colors.amberBorder }}>
-          <Text style={{ color: colors.amber }}>
-            Your expenses are more than the cash you collected. Under My expenses, long-press the claim to withdraw it, then add it again as “My own money”. If you can’t withdraw it, ask the office.
-          </Text>
-        </Card>
       ) : (
         <Card title="Close this day">
           <View style={{ gap: 12 }}>
+            {!!owed && (
+              <Text style={{ color: colors.amber }}>You spent {money(owed)} more than you held. Submit 0: the office pays you, or carries it to your next hand-over.</Text>
+            )}
             <Field label="Amount you are handing over" error={fieldError(submit.error, 'amount_confirmed')}>
-              <Input value={declared} keyboardType="decimal-pad" onChangeText={(v) => setDeclared(v.replace(/[^\d.]/g, ''))} />
+              <Input value={declared} keyboardType="decimal-pad" onChangeText={(v) => setTyped(v.replace(/[^\d.]/g, ''))} />
             </Field>
             {differs && (
               <Field label="Why is it different?" required error={fieldError(submit.error, 'remarks')}>
@@ -82,14 +89,14 @@ export default function Cash() {
           icon="receipt-outline"
           tone={colors.amber}
           title="My expenses"
-          detail={s.expense_claims?.length ? `${s.expense_claims.length} paid from cash in this close` : 'Fuel, parking, parts bought locally'}
+          detail={s.expense_claims?.length ? `${s.expense_claims.length} in this close` : 'Fuel, parking, parts bought locally'}
           onPress={() => router.push('/expenses')}
         />
         <ListRow icon="add-circle-outline" title="Add an expense" onPress={() => router.push('/expenses?new=1')} />
       </Card>
 
       {!!s.expense_claims?.length && (
-        <Card title="Expenses paid from cash" padded={false}>
+        <Card title="Expenses" padded={false}>
           {s.expense_claims.map((c, i) => (
             <View key={c.id} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
               <View style={{ flex: 1 }}>

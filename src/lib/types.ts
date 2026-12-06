@@ -297,6 +297,9 @@ export interface CashSummary {
   digital: number;
   credit: number;
   expenses?: number;
+  /** Paid to you by the office: added to what you hold, your expenses come off it. */
+  advances?: number;
+  /** Below zero, the office owes you that much. */
   expected_in_hand: number;
   pending_dates: string[];
   expense_claims?: { id: number; claim_date: string; amount: number; status: string; category: string | null; call_id: string | null; description: string | null }[];

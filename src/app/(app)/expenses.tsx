@@ -81,7 +81,7 @@ export default function Expenses() {
                       {c.job ? <Text style={{ color: colors.muted, fontWeight: '400' }}> · {c.job.crm_call_id}</Text> : null}
                     </Text>
                     <Muted>
-                      {date(c.claim_date)} · {c.paid_from === 'cash_in_hand' ? 'From collected cash' : 'Own money'}
+                      {date(c.claim_date)}
                       {uploading ? ' · receipt uploading' : ''}
                     </Muted>
                     {c.status === 'rejected' && c.decision_note ? <Text style={{ color: colors.red, fontSize: 12 }}>Rejected: {c.decision_note}</Text> : null}
@@ -106,7 +106,7 @@ function AddExpense({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const jobs = useQuery({ queryKey: ['tech-jobs-recent'], queryFn: () => api.get<Paginated<Job>>('/jobs', { per_page: 15 }).then((r) => r.data) });
-  const [form, setForm] = useState({ expense_category_id: 0, amount: '', claim_date: today(), paid_from: 'own_money' as 'cash_in_hand' | 'own_money', job_id: 0, description: '' });
+  const [form, setForm] = useState({ expense_category_id: 0, amount: '', claim_date: today(), job_id: 0, description: '' });
   const [receipt, setReceipt] = useState<string | null>(null);
   const [pickJob, setPickJob] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -178,12 +178,6 @@ function AddExpense({ onClose }: { onClose: () => void }) {
       </Field>
       <Field label="Amount" required error={e('amount')}>
         <Input value={form.amount} keyboardType="decimal-pad" placeholder="0" onChangeText={(v) => set('amount', v.replace(/[^\d.]/g, ''))} />
-      </Field>
-      <Field label="Paid from" error={e('paid_from')}>
-        <Segmented value={form.paid_from} onChange={(v) => set('paid_from', v)} options={[{ value: 'cash_in_hand', label: 'Collected cash', icon: 'wallet-outline' }, { value: 'own_money', label: 'My own money', icon: 'person-outline' }]} />
-        <Muted style={{ fontSize: 12 }}>
-          {form.paid_from === 'cash_in_hand' ? 'Deducted from the cash you hand over at the daily cash close.' : 'The office reimburses you after approval.'}
-        </Muted>
       </Field>
       <Field label="Date" error={e('claim_date')}>
         <Segmented
