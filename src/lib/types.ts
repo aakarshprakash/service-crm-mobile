@@ -276,7 +276,8 @@ export interface Lookups {
   brands?: Named[];
   dealers?: Named[];
   /** job_prices: whether a new job bill's prices include GST or have it added on top (missing on servers before job GST styles). */
-  billing?: { gst_registered: boolean; job_bills?: 'gst' | 'non_gst' | null; job_prices?: 'include_gst' | 'before_gst' | null };
+  /** split_payments: the server takes a payment split across two methods when a visit closes (missing on older servers). */
+  billing?: { gst_registered: boolean; job_bills?: 'gst' | 'non_gst' | null; job_prices?: 'include_gst' | 'before_gst' | null; split_payments?: boolean };
   /** Photo sections on a visit, set by the company under Settings. */
   photo_types?: { key: string; label: string }[];
   /** Names of sections since removed, for the photos already taken under them. */

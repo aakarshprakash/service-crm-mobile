@@ -25,7 +25,11 @@ import { colors, radius } from '@/components/theme';
 
 type Tab = 'call' | 'photos' | 'parts' | 'complete';
 type VisitResult = 'completed' | 'pending' | 'part_pending' | 'cancelled';
-type Done = { invoice: Invoice | null; payment: Payment | null; status: VisitResult; method: string | null };
+type Done = { invoice: Invoice | null; payment: Payment | null; payments: Payment[]; status: VisitResult; method: string | null };
+
+const COLLECT_METHODS = ['cash', 'upi', 'cheque', 'bank_transfer'];
+/** The second method a split starts with: UPI after cash, cash after anything else. */
+const otherMethod = (m: string) => (m === 'cash' ? 'upi' : 'cash');
 
 export default function VisitScreen() {
   const { id, job: jobId } = useLocalSearchParams<{ id: string; job: string }>();
@@ -432,7 +436,11 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   });
   const [reviewing, setReviewing] = useState(false);
   const [local, setLocal] = useState<Record<string, string>>({});
+  // Split payment: part of the amount paid another way (₹200 cash + ₹2,300 UPI), saved as two receipts.
+  const [split, setSplit] = useState({ on: false, method: 'upi', amount: '', reference: '' });
   const billing = lookups?.billing;
+  // Only offered when the server says it takes a split: an older one would drop the second part.
+  const canSplit = !!billing?.split_payments;
   const [isGst, setIsGst] = useState<boolean | null>(null);
   const gstBill = isGst ?? billing?.job_bills !== 'non_gst';
   // Chosen when the bill is first made. After that it may already be with the customer, so accounts change it.
@@ -450,7 +458,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
     setForm((f) => ({ ...f, spare_charge: toMajor(usageTotal), amount_collected: '' }));
   }, [usageTotal]);
   const [pickAction, setPickAction] = useState(false);
-  const [showQr, setShowQr] = useState(false);
+  const [showQr, setShowQr] = useState<'first' | 'split' | null>(null);
   const [signing, setSigning] = useState(false);
   const { user } = useAuth();
   const signatureRequired = !!user?.tenant?.require_signature;
@@ -471,8 +479,13 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   );
   const addedGst = onTop ? preview.data?.visit_tax ?? 0 : 0;
   const due = cancelling ? 0 : onTop && preview.data ? preview.data.due : total + previousBalance;
-  const collects = ['cash', 'upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
-  const collected = form.amount_collected === '' ? due : toMinor(form.amount_collected);
+  const collects = COLLECT_METHODS.includes(form.payment_method);
+  const splitOn = canSplit && split.on && collects && !cancelling && due > 0;
+  const splitAmount = splitOn ? toMinor(split.amount) : 0;
+  // With a split, the first method's amount starts as whatever the second part leaves of the amount due.
+  const collected = form.amount_collected === '' ? Math.max(0, due - splitAmount) : toMinor(form.amount_collected);
+  const totalCollected = (collects ? collected : 0) + splitAmount;
+  const methodLabel = (m: string) => METHOD_LABEL[m] ?? label(m);
   const set = (k: keyof typeof form, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (local[k]) setLocal((l) => ({ ...l, [k]: '' }));
@@ -490,7 +503,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         }
       }
       const pos = await tryPosition(5000);
-      return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null }>>(`/visits/${visit.id}/complete`, {
+      return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null; payments?: Payment[] }>>(`/visits/${visit.id}/complete`, {
         status: form.status,
         action_taken_id: !cancelling && form.action_taken_id ? Number(form.action_taken_id) : null,
         service_summary: form.service_summary,
@@ -500,6 +513,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         payment_method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null,
         amount_collected: !cancelling && collects ? collected : 0,
         payment_reference: cancelling ? null : form.payment_reference || null,
+        ...(splitOn && splitAmount > 0 && { split_method: split.method, split_amount: splitAmount, split_reference: split.reference.trim() || null }),
         is_gst: !cancelling && chooseBillType ? gstBill : null,
         prices_include_gst: !cancelling && chooseBillType && styleKnown && gstBill ? inclusive : null,
         ...(pos ?? {}),
@@ -514,7 +528,13 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         qc.invalidateQueries({ queryKey: ['tech-jobs'] });
         qc.invalidateQueries({ queryKey: ['my-cash'] });
         qc.invalidateQueries({ queryKey: ['my-parts'] });
-        onDone({ invoice: r.data.invoice, payment: r.data.payment, status: form.status, method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null });
+        onDone({
+          invoice: r.data.invoice,
+          payment: r.data.payment,
+          payments: r.data.payments ?? (r.data.payment ? [r.data.payment] : []),
+          status: form.status,
+          method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null,
+        });
       },
     },
   );
@@ -548,6 +568,14 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
     if (form.status === 'completed' && signatureRequired && !hasSignature) problems.signature = 'Take the customer’s signature before completing the visit.';
     if (due > 0 && collects && collected > 0 && ['cheque', 'bank_transfer'].includes(form.payment_method) && !form.payment_reference.trim()) {
       problems.payment_reference = form.payment_method === 'cheque' ? 'Enter the cheque number.' : 'Enter the UTR / reference.';
+    }
+    if (splitOn) {
+      if (splitAmount <= 0) problems.split_amount = `Enter the amount paid by ${methodLabel(split.method)}.`;
+      else if (collected <= 0) problems.amount_collected = `Enter the amount paid by ${methodLabel(form.payment_method)}, or remove the split.`;
+      else if (totalCollected > due) problems.amount_collected = `Together that is ${money(totalCollected)}, more than the ${money(due)} due.`;
+      if (['cheque', 'bank_transfer'].includes(split.method) && !split.reference.trim()) {
+        problems.split_reference = split.method === 'cheque' ? 'Enter the cheque number.' : 'Enter the UTR / reference.';
+      }
     }
     setLocal(problems);
     if (Object.keys(problems).length) {
@@ -610,10 +638,17 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
               {previousBalance > 0 && <Row k="Includes earlier balance" v={money(previousBalance)} vStyle={{ color: colors.amber }} />}
               {due > 0 ? (
                 <>
-                  <Row k="Mode" v={METHOD_LABEL[form.payment_method] ?? label(form.payment_method)} />
-                  <Row k="Collected now"v={money(collects ? collected : 0)} vStyle={{ color: colors.green, fontWeight: '700' }} />
-                  {collects && collected < due && <Row k="Left on the customer’s account" v={money(due - collected)} vStyle={{ color: colors.amber }} />}
-                  {!!form.payment_reference && <Row k="Reference" v={form.payment_reference} />}
+                  <Row k="Mode" v={splitOn ? `${methodLabel(form.payment_method)} + ${methodLabel(split.method)}` : methodLabel(form.payment_method)} />
+                  {splitOn && (
+                    <>
+                      <Row k={`By ${methodLabel(form.payment_method)}`} v={money(collected)} />
+                      <Row k={`By ${methodLabel(split.method)}`} v={money(splitAmount)} />
+                    </>
+                  )}
+                  <Row k="Collected now" v={money(totalCollected)} vStyle={{ color: colors.green, fontWeight: '700' }} />
+                  {collects && totalCollected < due && <Row k="Left on the customer’s account" v={money(due - totalCollected)} vStyle={{ color: colors.amber }} />}
+                  {!!form.payment_reference && <Row k={splitOn ? `${methodLabel(form.payment_method)} reference` : 'Reference'} v={form.payment_reference} />}
+                  {splitOn && !!split.reference.trim() && <Row k={`${methodLabel(split.method)} reference`} v={split.reference.trim()} />}
                 </>
               ) : (
                 <Muted>Nothing to collect.</Muted>
@@ -755,21 +790,78 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         {due > 0 && (
           <>
             <Field label="Payment" error={e('payment_method')}>
-              <Segmented value={form.payment_method} columns={3} onChange={(v) => setForm((f) => ({ ...f, payment_method: v, payment_reference: '' }))} options={methods} />
+              <Segmented
+                value={form.payment_method}
+                columns={3}
+                onChange={(v) => {
+                  setForm((f) => ({ ...f, payment_method: v, payment_reference: '' }));
+                  // The two parts of a split are always different methods.
+                  if (v === split.method) setSplit((s) => ({ ...s, method: otherMethod(v), reference: '' }));
+                }}
+                options={methods}
+              />
               <Muted style={{ fontSize: 12 }}>
                 {form.payment_method === 'credit' ? 'Nothing collected now; the amount goes to the customer’s outstanding.' : 'Cash and cheques are handed over at your daily cash close.'}
               </Muted>
             </Field>
             {collects && (
               <>
-                <Field label="Amount collected" error={e('amount_collected') ?? e('amount')} hint="Partial payment is allowed">
-                  <Input value={form.amount_collected === '' ? toMajor(due) : form.amount_collected} keyboardType="decimal-pad" onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
+                <Field
+                  label={splitOn ? `Amount by ${methodLabel(form.payment_method)}` : 'Amount collected'}
+                  error={e('amount_collected') ?? e('amount')}
+                  hint={splitOn ? `What the ${methodLabel(split.method)} part leaves of ${money(due)}` : 'Partial payment is allowed'}
+                >
+                  <Input value={form.amount_collected === '' ? toMajor(collected) : form.amount_collected} keyboardType="decimal-pad" onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
                 </Field>
-                {form.payment_method === 'upi' && collected > 0 && <Button title="Show UPI QR to customer" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
+                {form.payment_method === 'upi' && collected > 0 && <Button title="Show UPI QR to customer" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr('first')} />}
                 {form.payment_method !== 'cash' && (
                   <Field label={form.payment_method === 'cheque' ? 'Cheque number' : form.payment_method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'} required={form.payment_method !== 'upi'} error={e('payment_reference') || e('reference_no')}>
                     <Input value={form.payment_reference} autoCapitalize="characters" onChangeText={(v) => set('payment_reference', v)} />
                   </Field>
+                )}
+                {canSplit && !splitOn && (
+                  <Button
+                    title="Paid part another way? Split payment"
+                    variant="ghost"
+                    icon="add-circle-outline"
+                    onPress={() => {
+                      setSplit({ on: true, method: otherMethod(form.payment_method), amount: '', reference: '' });
+                      set('amount_collected', '');
+                    }}
+                  />
+                )}
+                {splitOn && (
+                  <Card title="Second part" right={<Pressable onPress={() => { setSplit((s) => ({ ...s, on: false })); set('amount_collected', ''); }} hitSlop={8} accessibilityRole="button"><Text style={{ color: colors.red, fontWeight: '600' }}>Remove</Text></Pressable>}>
+                    <View style={{ gap: 12 }}>
+                      <Field label="Method" error={e('split_method')}>
+                        <Segmented
+                          value={split.method}
+                          columns={3}
+                          onChange={(v) => setSplit((s) => ({ ...s, method: v, reference: '' }))}
+                          options={methods.filter((x) => COLLECT_METHODS.includes(x.value) && x.value !== form.payment_method)}
+                        />
+                      </Field>
+                      <Field label={`Amount by ${methodLabel(split.method)}`} error={e('split_amount')}>
+                        <Input
+                          value={split.amount}
+                          placeholder="0"
+                          keyboardType="decimal-pad"
+                          onChangeText={(v) => {
+                            setSplit((s) => ({ ...s, amount: v.replace(/[^\d.]/g, '') }));
+                            if (local.split_amount || local.amount_collected) setLocal((l) => ({ ...l, split_amount: '', amount_collected: '' }));
+                          }}
+                        />
+                      </Field>
+                      {split.method === 'upi' && splitAmount > 0 && <Button title="Show UPI QR for this part" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr('split')} />}
+                      {split.method !== 'cash' && (
+                        <Field label={split.method === 'cheque' ? 'Cheque number' : split.method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'} required={split.method !== 'upi'} error={e('split_reference')}>
+                          <Input value={split.reference} autoCapitalize="characters" onChangeText={(v) => setSplit((s) => ({ ...s, reference: v }))} />
+                        </Field>
+                      )}
+                      <Row k="Total collected" v={money(totalCollected)} strong vStyle={{ color: totalCollected > due ? colors.red : colors.green }} />
+                      {totalCollected < due && <Row k="Left on the customer’s account" v={money(due - totalCollected)} vStyle={{ color: colors.amber }} />}
+                    </View>
+                  </Card>
                 )}
               </>
             )}
@@ -810,7 +902,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
           </Pressable>
         ))}
       </Sheet>
-      <UpiSheet open={showQr} onClose={() => setShowQr(false)} amount={collected} note={`Job ${job.crm_call_id}`} branchId={job.branch_id} />
+      <UpiSheet open={!!showQr} onClose={() => setShowQr(null)} amount={showQr === 'split' ? splitAmount : collected} note={`Job ${job.crm_call_id}`} branchId={job.branch_id} />
       <SignaturePad
         open={signing}
         defaultName={job.customer?.name}
@@ -866,7 +958,11 @@ function Completed({ job, result }: { job: Job; result: Done }) {
   const finished = result.status === 'completed';
   const paid = inv?.paid_amount ?? 0;
   const balance = inv?.balance_amount ?? 0;
-  const mode = result.payment ? METHOD_LABEL[result.payment.method] ?? label(result.payment.method) : result.method ? METHOD_LABEL[result.method] ?? label(result.method) : '—';
+  const modeOf = (m: string) => METHOD_LABEL[m] ?? label(m);
+  const mode =
+    result.payments.length > 1
+      ? result.payments.map((p) => `${modeOf(p.method)} ${money(p.amount)}`).join(' + ')
+      : result.payment ? modeOf(result.payment.method) : result.method ? modeOf(result.method) : '—';
   const subtitle = !finished
     ? result.status === 'cancelled'
       ? 'The office decides. The job stays open until they do.'
