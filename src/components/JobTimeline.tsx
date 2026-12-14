@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Text } from '@/components/Text';
 import { api } from '@/lib/api';
 import { dateTime, label, METHOD_LABEL, money, qty } from '@/lib/format';
+import { useAuth } from '@/lib/auth';
 import { fieldError, useApiMutation } from '@/lib/hooks';
 import type { Job } from '@/lib/types';
 import { Button, Card, Field, Icon, Input, type IconName } from '@/components/ui';
@@ -11,8 +12,12 @@ import { colors } from '@/components/theme';
 
 interface Entry { key: string; at: string; icon: IconName; tone: string; title: string; detail?: string | null }
 
-/** Everything that happened on the job, newest first: updates, status changes, parts, bill and collections. */
-function entries(job: Job): Entry[] {
+/**
+ * What the technician did on the job, newest first: their updates and status changes (with the office's notes for
+ * them; the server sends only those), the parts they used, the bill and what they collected. Other technicians'
+ * parts and collections, and money taken at the office, aren't theirs to see here.
+ */
+function entries(job: Job, me: number | undefined): Entry[] {
   const out: Entry[] = [];
   for (const h of job.status_history ?? []) {
     const note = h.status === 'note';
@@ -26,6 +31,7 @@ function entries(job: Job): Entry[] {
     });
   }
   for (const v of job.visits ?? []) {
+    if (v.technician?.id !== me) continue;
     for (const u of v.inventory_usage ?? []) {
       if (!u.created_at) continue;
       out.push({ key: `u${u.id}`, at: u.created_at, icon: 'cube', tone: colors.violet, title: `Part used: ${u.item?.name ?? 'Part'} × ${qty(u.quantity)}`, detail: [money(u.total_price), v.technician?.name].filter(Boolean).join(' · ') });
@@ -34,7 +40,7 @@ function entries(job: Job): Entry[] {
   const inv = job.invoice;
   if (inv?.generated_at) out.push({ key: 'inv', at: inv.generated_at, icon: 'receipt', tone: colors.sky, title: `Invoice ${inv.invoice_number}`, detail: `${inv.is_gst ? 'GST bill' : 'Non-GST bill'} · ${money(inv.total_amount)}` });
   for (const p of inv?.payments ?? []) {
-    if (!p.paid_at) continue;
+    if (!p.paid_at || p.collector?.id !== me) continue;
     out.push({ key: `p${p.id}`, at: p.paid_at, icon: 'cash', tone: colors.green, title: `${money(p.amount)} collected by ${METHOD_LABEL[p.method] ?? label(p.method)}`, detail: [p.receipt_number && `Receipt ${p.receipt_number}`, p.collector?.name].filter(Boolean).join(' · ') });
   }
   return out.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
@@ -46,7 +52,8 @@ export function JobTimeline({ job }: { job: Job }) {
   const qc = useQueryClient();
   const [note, setNote] = useState('');
   const [all, setAll] = useState(false);
-  const list = useMemo(() => entries(job), [job]);
+  const me = useAuth().user?.id;
+  const list = useMemo(() => entries(job, me), [job, me]);
   const m = useApiMutation(() => api.post(`/jobs/${job.id}/notes`, { note: note.trim() }), {
     toastValidation: false,
     success: 'Update added',

@@ -88,12 +88,15 @@ function ActionPill({ icon, text, color, bg, onPress }: { icon: IconName; text: 
 /** Call / WhatsApp / Directions quick actions. The pills handle their own taps, so the card doesn't open. */
 export function JobActions({ job }: { job: Job }) {
   const phone = job.customer?.phone?.trim();
+  // The customer's second number: often a family member who is at home when the customer isn't.
+  const alt = job.customer?.alt_phone?.trim();
   const map = jobMapUrl(job);
-  if (!phone && !map) return null;
+  if (!phone && !alt && !map) return null;
   const wa = phone ? (phone.replace(/\D/g, '').length === 10 ? '91' + phone.replace(/\D/g, '') : phone.replace(/\D/g, '')) : '';
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {phone && <ActionPill icon="call" text="Call" color={colors.green} bg={colors.greenSoft} onPress={() => Linking.openURL(`tel:${phone}`).catch(() => undefined)} />}
+      {alt && <ActionPill icon="call-outline" text="Call alternate" color={colors.green} bg={colors.greenSoft} onPress={() => Linking.openURL(`tel:${alt}`).catch(() => undefined)} />}
       {phone && <ActionPill icon="logo-whatsapp" text="WhatsApp" color={colors.whatsapp} bg={colors.greenSoft} onPress={() => Linking.openURL(`https://wa.me/${wa}`).catch(() => undefined)} />}
       {map && <ActionPill icon="navigate" text="Directions" color={colors.brand} bg={colors.brandSoft} onPress={() => Linking.openURL(map).catch(() => undefined)} />}
     </View>

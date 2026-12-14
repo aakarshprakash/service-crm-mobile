@@ -125,7 +125,10 @@ function StartForm({ job }: { job: Job }) {
               <Muted>{c?.phone}{c?.alt_phone ? ` · ${c.alt_phone}` : ''}</Muted>
               {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
             </View>
-            <Button title="Call" size="sm" variant="secondary" icon="call" onPress={() => Linking.openURL(`tel:${c?.phone}`)} />
+            <View style={{ gap: 6 }}>
+              <Button title="Call" size="sm" variant="secondary" icon="call" onPress={() => Linking.openURL(`tel:${c?.phone}`)} />
+              {!!c?.alt_phone?.trim() && <Button title="Alternate" size="sm" variant="secondary" icon="call-outline" onPress={() => Linking.openURL(`tel:${c.alt_phone!.trim()}`)} />}
+            </View>
           </View>
           <Muted style={{ fontSize: 12, marginTop: 8 }}>Customer details wrong? Ask the office to correct them.</Muted>
         </Card>

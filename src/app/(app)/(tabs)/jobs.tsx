@@ -8,7 +8,11 @@ import { Empty, ErrorView, Icon, Input, Loading, Segmented } from '@/components/
 import { JobCard } from '@/components/JobCard';
 import { colors } from '@/components/theme';
 
-const STATUSES: { value: JobStatus; label: string }[] = [
+type Tab = JobStatus | 'all';
+
+// "All" comes first and is the default: a technician who never touches the filter still sees every job of theirs.
+const STATUSES: { value: Tab; label: string }[] = [
+  { value: 'all', label: 'All' },
   { value: 'open', label: 'Open' },
   { value: 'in_progress', label: 'Active' },
   { value: 'pending', label: 'Pending' },
@@ -18,8 +22,8 @@ const STATUSES: { value: JobStatus; label: string }[] = [
 ];
 
 export default function Jobs() {
-  const params = useLocalSearchParams<{ status?: JobStatus }>();
-  const [status, setStatus] = useState<JobStatus>(params.status ?? 'open');
+  const params = useLocalSearchParams<{ status?: Tab }>();
+  const [status, setStatus] = useState<Tab>(params.status ?? 'all');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
@@ -32,10 +36,11 @@ export default function Jobs() {
 
   // Under 'tech-jobs', so everything that refreshes the lists refreshes the numbers on the filters too.
   const counts = useQuery({ queryKey: ['tech-jobs', 'counts'], queryFn: () => api.get<Envelope<Record<JobStatus, number>>>('/jobs/counts').then((r) => r.data) });
-  // A search looks across every status.
+  // A search looks across every status. "All" lists the jobs still to do first, then completed and cancelled ones.
+  const all = !!debounced || status === 'all';
   const q = useInfiniteQuery({
-    queryKey: ['tech-jobs', debounced ? 'all' : status, debounced],
-    queryFn: ({ pageParam }) => api.get<Paginated<Job>>('/jobs', { status: debounced ? undefined : status, search: debounced, sort: 'scheduled', page: pageParam, per_page: 20 }),
+    queryKey: ['tech-jobs', all ? 'all' : status, debounced],
+    queryFn: ({ pageParam }) => api.get<Paginated<Job>>('/jobs', { status: all ? undefined : status, search: debounced, sort: all ? 'work' : 'scheduled', page: pageParam, per_page: 20 }),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.meta.current_page < last.meta.last_page ? last.meta.current_page + 1 : undefined),
   });
@@ -50,7 +55,17 @@ export default function Jobs() {
             <Icon name="search" size={18} color={colors.faint} />
           </View>
         </View>
-        {!debounced && <Segmented columns={3} value={status} onChange={setStatus} options={STATUSES.map((s) => ({ ...s, count: counts.data?.[s.value] }))} />}
+        {!debounced && (
+          <Segmented
+            columns={4}
+            value={status}
+            onChange={setStatus}
+            options={STATUSES.map((s) => ({
+              ...s,
+              count: !counts.data ? undefined : s.value === 'all' ? Object.values(counts.data).reduce((a, b) => a + b, 0) : counts.data[s.value],
+            }))}
+          />
+        )}
       </View>
       {q.isPending ? (
         <Loading />
