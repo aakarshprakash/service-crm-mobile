@@ -21,6 +21,7 @@ export default function Expenses() {
   const params = useLocalSearchParams<{ new?: string }>();
   const q = useQuery({ queryKey: ['my-expenses'], queryFn: () => api.get<ClaimsPage>('/my/expenses', { per_page: 50 }) });
   const [adding, setAdding] = useState(params.new === '1');
+  const [editing, setEditing] = useState<ExpenseClaim | null>(null);
   const uploads = useUploads().filter((u) => u.kind === 'receipt');
   const qc = useQueryClient();
   const withdraw = useApiMutation((id: number) => api.delete(`/my/expenses/${id}`), {
@@ -35,9 +36,9 @@ export default function Expenses() {
   const claims = q.data.data;
 
   const confirmWithdraw = (c: ExpenseClaim) =>
-    Alert.alert('Withdraw this expense?', `${c.category?.name} · ${money(c.amount)}`, [
+    Alert.alert('Delete this expense?', `${c.category?.name} · ${money(c.amount)}\nIt is taken back before the office approves it.`, [
       { text: 'Keep', style: 'cancel' },
-      { text: 'Withdraw', style: 'destructive', onPress: () => withdraw.mutate(c.id) },
+      { text: 'Delete', style: 'destructive', onPress: () => withdraw.mutate(c.id) },
     ]);
 
   return (
@@ -61,52 +62,69 @@ export default function Expenses() {
           ) : (
             claims.map((c, i) => {
               const uploading = uploads.some((u) => u.claimId === c.id);
-              const canWithdraw = c.status === 'pending' && !c.cash_close_id;
+              // Waiting for approval and not yet in a cash close: the technician can still change or delete it.
+              const changeable = c.status === 'pending' && !c.cash_close_id;
               return (
-                <Pressable
-                  key={c.id}
-                  onLongPress={canWithdraw ? () => confirmWithdraw(c) : undefined}
-                  style={{ flexDirection: 'row', gap: 12, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, alignItems: 'center' }}
-                >
-                  {c.receipt_url ? (
-                    <Image source={{ uri: c.receipt_url }} style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.border }} />
-                  ) : (
-                    <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.amberSoft, alignItems: 'center', justifyContent: 'center' }}>
-                      <Icon name={uploading ? 'cloud-upload-outline' : 'receipt-outline'} color={colors.amber} />
+                <View key={c.id} style={{ padding: 14, gap: 10, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+                  <Pressable
+                    onPress={changeable ? () => setEditing(c) : undefined}
+                    onLongPress={changeable ? () => confirmWithdraw(c) : undefined}
+                    style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}
+                  >
+                    {c.receipt_url ? (
+                      <Image source={{ uri: c.receipt_url }} style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.border }} />
+                    ) : (
+                      <View style={{ width: 44, height: 44, borderRadius: 8, backgroundColor: colors.amberSoft, alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon name={uploading ? 'cloud-upload-outline' : 'receipt-outline'} color={colors.amber} />
+                      </View>
+                    )}
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={{ fontWeight: '600', color: colors.text }}>
+                        {c.category?.name}
+                        {c.job ? <Text style={{ color: colors.muted, fontWeight: '400' }}> · {c.job.crm_call_id}</Text> : null}
+                      </Text>
+                      <Muted>
+                        {date(c.claim_date)}
+                        {uploading ? ' · receipt uploading' : ''}
+                      </Muted>
+                      {!!c.description && <Text style={{ color: colors.muted, fontSize: 12 }} numberOfLines={2}>{c.description}</Text>}
+                      {c.status === 'rejected' && c.decision_note ? <Text style={{ color: colors.red, fontSize: 12 }}>Rejected: {c.decision_note}</Text> : null}
+                      {c.status === 'pending' && !!c.cash_close_id && <Muted style={{ fontSize: 12 }}>In your cash handover: ask the office to change it.</Muted>}
+                    </View>
+                    <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                      <Text style={{ fontWeight: '700', color: colors.text }}>{money(c.amount)}</Text>
+                      <Badge text={c.status} />
+                    </View>
+                  </Pressable>
+                  {changeable && (
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <Button title="Edit" icon="create-outline" size="sm" variant="secondary" style={{ flex: 1 }} onPress={() => setEditing(c)} />
+                      <Button title="Delete" icon="trash-outline" size="sm" variant="ghost" style={{ flex: 1 }} loading={withdraw.isPending && withdraw.variables === c.id} onPress={() => confirmWithdraw(c)} />
                     </View>
                   )}
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ fontWeight: '600', color: colors.text }}>
-                      {c.category?.name}
-                      {c.job ? <Text style={{ color: colors.muted, fontWeight: '400' }}> · {c.job.crm_call_id}</Text> : null}
-                    </Text>
-                    <Muted>
-                      {date(c.claim_date)}
-                      {uploading ? ' · receipt uploading' : ''}
-                    </Muted>
-                    {c.status === 'rejected' && c.decision_note ? <Text style={{ color: colors.red, fontSize: 12 }}>Rejected: {c.decision_note}</Text> : null}
-                  </View>
-                  <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                    <Text style={{ fontWeight: '700', color: colors.text }}>{money(c.amount)}</Text>
-                    <Badge text={c.status} />
-                  </View>
-                </Pressable>
+                </View>
               );
             })
           )}
         </Card>
-        {claims.some((c) => c.status === 'pending' && !c.cash_close_id) && <Muted style={{ textAlign: 'center' }}>Long-press a pending expense to withdraw it.</Muted>}
+        {claims.some((c) => c.status === 'pending' && !c.cash_close_id) && <Muted style={{ textAlign: 'center' }}>You can edit or delete an expense until the office approves it.</Muted>}
       </Screen>
-      {adding && <AddExpense onClose={() => setAdding(false)} />}
+      {adding && <ExpenseForm onClose={() => setAdding(false)} />}
+      {editing && <ExpenseForm claim={editing} onClose={() => setEditing(null)} />}
     </>
   );
 }
 
-function AddExpense({ onClose }: { onClose: () => void }) {
+/** Adds an expense, or edits one still waiting for approval (`claim`). */
+function ExpenseForm({ claim, onClose }: { claim?: ExpenseClaim; onClose: () => void }) {
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const jobs = useQuery({ queryKey: ['tech-jobs-recent'], queryFn: () => api.get<Paginated<Job>>('/jobs', { per_page: 15 }).then((r) => r.data) });
-  const [form, setForm] = useState({ expense_category_id: 0, amount: '', claim_date: today(), job_id: 0, description: '' });
+  const [form, setForm] = useState(() =>
+    claim
+      ? { expense_category_id: claim.expense_category_id, amount: String(claim.amount / 100), claim_date: claim.claim_date.slice(0, 10), job_id: claim.job_id ?? 0, description: claim.description ?? '' }
+      : { expense_category_id: 0, amount: '', claim_date: today(), job_id: 0, description: '' },
+  );
   const [receipt, setReceipt] = useState<string | null>(null);
   const [pickJob, setPickJob] = useState(false);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -116,15 +134,18 @@ function AddExpense({ onClose }: { onClose: () => void }) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   })();
   const job = jobs.data?.find((j) => j.id === form.job_id);
+  // The claim's job may be older than the recent jobs listed.
+  const jobLabel = job ? `${job.crm_call_id} · ${job.customer?.name ?? ''}` : form.job_id && claim?.job?.id === form.job_id ? claim.job.crm_call_id : null;
 
   const m = useApiMutation(
     async () => {
-      const res = await api.post<Envelope<ExpenseClaim>>('/my/expenses', {
+      const payload = {
         ...form,
         amount: toMinor(form.amount),
         job_id: form.job_id || null,
         description: form.description.trim() || null,
-      });
+      };
+      const res = claim ? await api.patch<Envelope<ExpenseClaim>>(`/my/expenses/${claim.id}`, payload) : await api.post<Envelope<ExpenseClaim>>('/my/expenses', payload);
       // The receipt goes through the upload queue: it survives bad signal and app restarts.
       if (receipt) await enqueueReceipt(res.data.id, receipt);
       return res;
@@ -156,14 +177,16 @@ function AddExpense({ onClose }: { onClose: () => void }) {
     <Sheet
       open
       onClose={onClose}
-      title="Add an expense"
+      title={claim ? 'Edit expense' : 'Add an expense'}
       footer={
         <>
           <Button title="Cancel" variant="secondary" style={{ flex: 1 }} onPress={onClose} />
-          <Button title="Send for approval" style={{ flex: 2 }} loading={m.isPending} disabled={!toMinor(form.amount) || !form.expense_category_id} onPress={() => m.mutate(undefined)} />
+          <Button title={claim ? 'Save changes' : 'Send for approval'} style={{ flex: 2 }} loading={m.isPending} disabled={!toMinor(form.amount) || !form.expense_category_id} onPress={() => m.mutate(undefined)} />
         </>
       }
     >
+      {/* E.g. the office approved it or it went into a cash handover while the form was open. */}
+      {!!e('claim') && <Text style={{ color: colors.red, fontWeight: '600' }}>{e('claim')}</Text>}
       <Field label="What for?" required error={e('expense_category_id')} hint={form.expense_category_id ? undefined : 'Choose a category'}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
           {lookups?.expense_categories?.map((c) => {
@@ -191,13 +214,14 @@ function AddExpense({ onClose }: { onClose: () => void }) {
       </Field>
       <Field label="For a job (optional)" error={e('job_id')}>
         <Pressable onPress={() => setPickJob(true)} style={{ borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 12, minHeight: 48, paddingHorizontal: 14, justifyContent: 'center', backgroundColor: '#fff' }}>
-          <Text style={{ color: job ? colors.text : colors.faint, fontSize: 16 }}>{job ? `${job.crm_call_id} · ${job.customer?.name ?? ''}` : 'Not linked to a job'}</Text>
+          <Text style={{ color: jobLabel ? colors.text : colors.faint, fontSize: 16 }}>{jobLabel ?? 'Not linked to a job'}</Text>
         </Pressable>
       </Field>
       <Field label="Note" error={e('description')}>
         <Input value={form.description} onChangeText={(v) => set('description', v)} placeholder="e.g. Petrol for Whitefield visits" maxLength={500} />
       </Field>
-      <Field label="Receipt photo">
+      <Field label="Receipt photo" hint={claim?.receipt_url && !receipt ? 'Take or pick a new photo to replace it.' : undefined}>
+        {!receipt && claim?.receipt_url && <Image source={{ uri: claim.receipt_url }} style={{ width: 72, height: 72, borderRadius: 10, backgroundColor: colors.border, marginBottom: 8 }} />}
         {receipt ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <Image source={{ uri: receipt }} style={{ width: 72, height: 72, borderRadius: 10, backgroundColor: colors.border }} />

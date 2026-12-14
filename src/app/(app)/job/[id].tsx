@@ -128,6 +128,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           </View>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
             <Action icon="call" label="Call" color={colors.green} onPress={() => Linking.openURL(`tel:${c?.phone}`)} />
+            {!!c?.alt_phone?.trim() && <Action icon="call-outline" label="Alternate" color={colors.green} onPress={() => Linking.openURL(`tel:${c.alt_phone!.trim()}`)} />}
             <Action icon="logo-whatsapp" label="WhatsApp" color={colors.whatsapp} onPress={() => Linking.openURL(`https://wa.me/${phone.length === 10 ? '91' + phone : phone}`)} />
             <Action icon="navigate" label="Directions" color={colors.brand} onPress={() => Linking.openURL(mapsLink(job, true) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)} />
           </View>
