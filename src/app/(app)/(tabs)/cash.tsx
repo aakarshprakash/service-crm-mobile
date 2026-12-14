@@ -31,6 +31,8 @@ export default function Cash() {
     toastValidation: false,
   });
   const differs = s && toMinor(declared) !== due;
+  // Nothing carried, collected (any method), spent or given: there is no handover for this day.
+  const nothing = !!s && !s.opening_balance && !s.payments.length && !s.expense_claims?.length && !s.advances && !s.expenses;
 
   if (q.isPending) return <Loading />;
   if (!s) return <ErrorView error={q.error} onRetry={q.refetch} />;
@@ -62,6 +64,11 @@ export default function Cash() {
         <Card>
           <Row k="Submitted" v={money(s.close.amount_confirmed)} />
           <Badge text={s.close.status} />
+        </Card>
+      ) : nothing ? (
+        <Card>
+          <Text style={{ fontWeight: '600' }}>Nothing to hand over for {date(day)}</Text>
+          <Muted>No collections, expenses or money from the office, and nothing carried forward. No cash close is needed.</Muted>
         </Card>
       ) : (
         <Card title="Close this day">
