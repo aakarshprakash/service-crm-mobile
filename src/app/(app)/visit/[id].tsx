@@ -25,7 +25,7 @@ import { colors, radius } from '@/components/theme';
 
 type Tab = 'call' | 'photos' | 'parts' | 'complete';
 type VisitResult = 'completed' | 'pending' | 'part_pending' | 'cancelled';
-type Done = { invoice: Invoice | null; payment: Payment | null; status: VisitResult; method: string | null };
+type Done = { invoice: Invoice | null; payments: Payment[]; status: VisitResult; method: string | null };
 
 export default function VisitScreen() {
   const { id, job: jobId } = useLocalSearchParams<{ id: string; job: string }>();
@@ -426,8 +426,9 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
     customer_satisfaction_code: job.customer_satisfaction_code ?? '',
     labour_charge: '',
     spare_charge: toMajor(usageTotal),
-    payment_method: 'cash',
+    payment_method: '', // always chosen: starting on cash recorded UPI payments as cash
     amount_collected: '',
+    upi_amount: '',
     payment_reference: '',
   });
   const [reviewing, setReviewing] = useState(false);
@@ -471,8 +472,10 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   );
   const addedGst = onTop ? preview.data?.visit_tax ?? 0 : 0;
   const due = cancelling ? 0 : onTop && preview.data ? preview.data.due : total + previousBalance;
-  const collects = ['cash', 'upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
+  const both = form.payment_method === 'cash_upi';
+  const collects = ['cash', 'upi', 'cash_upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
   const collected = form.amount_collected === '' ? due : toMinor(form.amount_collected);
+  const upiPart = both ? toMinor(form.upi_amount) : form.payment_method === 'upi' ? collected : 0;
   const set = (k: keyof typeof form, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (local[k]) setLocal((l) => ({ ...l, [k]: '' }));
@@ -490,16 +493,17 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         }
       }
       const pos = await tryPosition(5000);
-      return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null }>>(`/visits/${visit.id}/complete`, {
+      return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null; payments?: Payment[] }>>(`/visits/${visit.id}/complete`, {
         status: form.status,
         action_taken_id: !cancelling && form.action_taken_id ? Number(form.action_taken_id) : null,
         service_summary: form.service_summary,
         customer_satisfaction_code: cancelling ? null : form.customer_satisfaction_code.trim() || null,
         labour_charge: total === 0 ? 0 : toMinor(form.labour_charge),
         spare_charge: total === 0 ? 0 : toMinor(form.spare_charge),
-        payment_method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null,
+        payment_method: !cancelling && (total > 0 || collected > 0) ? (both ? 'cash' : form.payment_method || null) : null,
         amount_collected: !cancelling && collects ? collected : 0,
-        payment_reference: cancelling ? null : form.payment_reference || null,
+        payment_reference: cancelling || both ? null : form.payment_reference || null,
+        ...(!cancelling && both && { upi_amount: upiPart, upi_reference: form.payment_reference || null }),
         is_gst: !cancelling && chooseBillType ? gstBill : null,
         prices_include_gst: !cancelling && chooseBillType && styleKnown && gstBill ? inclusive : null,
         ...(pos ?? {}),
@@ -514,7 +518,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         qc.invalidateQueries({ queryKey: ['tech-jobs'] });
         qc.invalidateQueries({ queryKey: ['my-cash'] });
         qc.invalidateQueries({ queryKey: ['my-parts'] });
-        onDone({ invoice: r.data.invoice, payment: r.data.payment, status: form.status, method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null });
+        onDone({ invoice: r.data.invoice, payments: r.data.payments ?? (r.data.payment ? [r.data.payment] : []), status: form.status, method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null });
       },
     },
   );
@@ -527,6 +531,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const methods = [
     { value: 'cash', label: 'Cash' },
     { value: 'upi', label: 'UPI' },
+    { value: 'cash_upi', label: 'Cash + UPI' },
     { value: 'cheque', label: 'Cheque' },
     { value: 'bank_transfer', label: 'Bank' },
     { value: 'credit', label: 'Credit' },
@@ -546,6 +551,8 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
     else if (cancelling && summary.length < 10) problems.service_summary = 'Write a clear reason (at least 10 characters) so the office can decide.';
     if (cancelling && partsOnVisit > 0) problems.status = 'Remove the parts on the Parts tab first, so they go back to stock.';
     if (form.status === 'completed' && signatureRequired && !hasSignature) problems.signature = 'Take the customer’s signature before completing the visit.';
+    if (due > 0 && !form.payment_method) problems.payment_method = 'Choose how the customer paid.';
+    if (due > 0 && both && (upiPart <= 0 || upiPart >= collected)) problems.upi_amount = 'Enter the UPI part. It must be less than the amount collected.';
     if (due > 0 && collects && collected > 0 && ['cheque', 'bank_transfer'].includes(form.payment_method) && !form.payment_reference.trim()) {
       problems.payment_reference = form.payment_method === 'cheque' ? 'Enter the cheque number.' : 'Enter the UTR / reference.';
     }
@@ -612,6 +619,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
                 <>
                   <Row k="Mode" v={METHOD_LABEL[form.payment_method] ?? label(form.payment_method)} />
                   <Row k="Collected now"v={money(collects ? collected : 0)} vStyle={{ color: colors.green, fontWeight: '700' }} />
+                  {both && <Row k="Cash / UPI" v={`${money(collected - upiPart)} / ${money(upiPart)}`} />}
                   {collects && collected < due && <Row k="Left on the customer’s account" v={money(due - collected)} vStyle={{ color: colors.amber }} />}
                   {!!form.payment_reference && <Row k="Reference" v={form.payment_reference} />}
                 </>
@@ -755,9 +763,9 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         {due > 0 && (
           <>
             <Field label="Payment" error={e('payment_method')}>
-              <Segmented value={form.payment_method} columns={3} onChange={(v) => setForm((f) => ({ ...f, payment_method: v, payment_reference: '' }))} options={methods} />
+              <Segmented value={form.payment_method} columns={3} onChange={(v) => setForm((f) => ({ ...f, payment_method: v, payment_reference: '', upi_amount: '' }))} options={methods} />
               <Muted style={{ fontSize: 12 }}>
-                {form.payment_method === 'credit' ? 'Nothing collected now; the amount goes to the customer’s outstanding.' : 'Cash and cheques are handed over at your daily cash close.'}
+                {!form.payment_method ? 'Choose how the customer paid.' : form.payment_method === 'credit' ? 'Nothing collected now; the amount goes to the customer’s outstanding.' : 'Cash and cheques are handed over at your daily cash close.'}
               </Muted>
             </Field>
             {collects && (
@@ -765,9 +773,14 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
                 <Field label="Amount collected" error={e('amount_collected') ?? e('amount')} hint="Partial payment is allowed">
                   <Input value={form.amount_collected === '' ? toMajor(due) : form.amount_collected} keyboardType="decimal-pad" onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
                 </Field>
-                {form.payment_method === 'upi' && collected > 0 && <Button title="Show UPI QR to customer" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
+                {both && (
+                  <Field label="Paid by UPI" required error={e('upi_amount')} hint={upiPart > 0 && upiPart < collected ? `The other ${money(collected - upiPart)} is cash.` : 'Must be less than the amount collected.'}>
+                    <Input value={form.upi_amount} keyboardType="decimal-pad" onChangeText={(v) => set('upi_amount', v.replace(/[^\d.]/g, ''))} />
+                  </Field>
+                )}
+                {upiPart > 0 && upiPart <= collected && <Button title="Show UPI QR to customer" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
                 {form.payment_method !== 'cash' && (
-                  <Field label={form.payment_method === 'cheque' ? 'Cheque number' : form.payment_method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'} required={form.payment_method !== 'upi'} error={e('payment_reference') || e('reference_no')}>
+                  <Field label={form.payment_method === 'cheque' ? 'Cheque number' : both || form.payment_method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'} required={!both && form.payment_method !== 'upi'} error={e('payment_reference') || e('reference_no')}>
                     <Input value={form.payment_reference} autoCapitalize="characters" onChangeText={(v) => set('payment_reference', v)} />
                   </Field>
                 )}
@@ -810,7 +823,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
           </Pressable>
         ))}
       </Sheet>
-      <UpiSheet open={showQr} onClose={() => setShowQr(false)} amount={collected} note={`Job ${job.crm_call_id}`} branchId={job.branch_id} />
+      <UpiSheet open={showQr} onClose={() => setShowQr(false)} amount={upiPart} note={`Job ${job.crm_call_id}`} branchId={job.branch_id} />
       <SignaturePad
         open={signing}
         defaultName={job.customer?.name}
@@ -866,7 +879,7 @@ function Completed({ job, result }: { job: Job; result: Done }) {
   const finished = result.status === 'completed';
   const paid = inv?.paid_amount ?? 0;
   const balance = inv?.balance_amount ?? 0;
-  const mode = result.payment ? METHOD_LABEL[result.payment.method] ?? label(result.payment.method) : result.method ? METHOD_LABEL[result.method] ?? label(result.method) : '—';
+  const mode = result.payments.length ? result.payments.map((p) => `${METHOD_LABEL[p.method] ?? label(p.method)}${result.payments.length > 1 ? ` ${money(p.amount)}` : ''}`).join(' + ') : result.method ? METHOD_LABEL[result.method] ?? label(result.method) : '—';
   const subtitle = !finished
     ? result.status === 'cancelled'
       ? 'The office decides. The job stays open until they do.'
