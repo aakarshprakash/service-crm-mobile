@@ -11,13 +11,17 @@ import { queryPersister } from './queryCache';
 import type { User } from './types';
 import { toast } from '@/components/toast';
 
+/** The password was right, and this account also asks for a code. */
+export interface CodeNeeded { method: 'app' | 'email'; sent_to?: string | null }
+
 interface AuthState {
   user: User | null;
   loading: boolean;
   server: string;
   /** Kept in memory only, from sign-in until the forced password change is done. */
   temporaryPassword: string | null;
-  login: (login: string, password: string, company?: string) => Promise<void>;
+  /** Signed in, or what code is needed to finish. */
+  login: (login: string, password: string, company?: string, code?: string) => Promise<CodeNeeded | void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   changeServer: (url: string) => Promise<void>;
@@ -129,13 +133,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       server,
       temporaryPassword,
       refresh,
-      async login(login, password, company) {
-        const res = await api.post<Envelope<{ token: string; user: User }>>('/auth/token', {
+      async login(login, password, company, code) {
+        const res = await api.post<Envelope<{ token: string; user: User; two_factor?: boolean } & Partial<CodeNeeded>>>('/auth/token', {
           login: login.trim(),
           password,
           company: company?.trim() || undefined,
+          two_factor: true,
+          code: code || undefined,
           device_name: `${Device.manufacturer ?? ''} ${Device.modelName ?? 'Phone'}`.trim().slice(0, 100),
         });
+        if (res.data.two_factor) return { method: res.data.method ?? 'app', sent_to: res.data.sent_to };
         await setToken(res.data.token);
         markPasswordSignIn();
         setUnlocked(true);

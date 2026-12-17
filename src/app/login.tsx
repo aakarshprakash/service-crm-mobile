@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import { api, ApiError } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { useAuth, type CodeNeeded } from '@/lib/auth';
+import { SignInCode } from '@/components/SignInCode';
 import { toast } from '@/components/toast';
 import { Button, Field, Icon, Input, Muted, Sheet, type IconName } from '@/components/ui';
 import { colors } from '@/components/theme';
@@ -23,11 +24,14 @@ export default function Login() {
   // The API reports bad credentials on "email" (web form name) or "login".
   const loginError = error?.field('login') ?? error?.field('email');
 
-  const submit = async () => {
+  const [codeNeeded, setCodeNeeded] = useState<CodeNeeded | null>(null);
+
+  const submit = async (code?: string) => {
     setBusy(true);
     setError(null);
     try {
-      await login(form.login, form.password, form.company);
+      const needed = await login(form.login, form.password, form.company, code);
+      if (needed) setCodeNeeded(needed);
     } catch (e) {
       const err = e instanceof ApiError ? e : new ApiError(0, (e as Error).message);
       setError(err);
@@ -58,6 +62,7 @@ export default function Login() {
           </View>
 
           <View style={{ flex: 1, marginTop: -28, backgroundColor: colors.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 24, paddingTop: 30, paddingBottom: insets.bottom + 20, gap: 18 }}>
+            {codeNeeded ? <SignInCode needed={codeNeeded} error={error ? (error.field('code') ?? error.message) : undefined} busy={busy} onSubmit={submit} onResend={() => submit()} onBack={() => { setCodeNeeded(null); setError(null); }} /> : <>
             <View style={{ gap: 4 }}>
               <Text style={{ fontSize: 24, fontWeight: '800', color: colors.heading }}>Sign in</Text>
               <Muted style={{ fontSize: 14 }}>Use the email and password your office gave you.</Muted>
@@ -110,9 +115,10 @@ export default function Login() {
             )}
 
             <View style={{ gap: 6, marginTop: 4 }}>
-              <Button title="Sign in" size="lg" loading={busy} disabled={!canSubmit} onPress={submit} />
+              <Button title="Sign in" size="lg" loading={busy} disabled={!canSubmit} onPress={() => submit()} />
               <Button title="Forgot password?" variant="ghost" size="sm" onPress={() => setForgot(true)} />
             </View>
+            </>}
 
             <View style={{ flex: 1 }} />
             <Muted style={{ fontSize: 11, textAlign: 'center' }}>
