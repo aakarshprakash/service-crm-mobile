@@ -98,7 +98,7 @@ export default function Home() {
 
       <Card padded={false}>
         <ListRow first icon="clipboard-outline" title="My jobs" detail={`${d.counts.completed} completed`} onPress={() => router.push('/jobs')} />
-        <ListRow icon="wallet-outline" title="Cash & expenses" detail={`Cash in hand ${money(d.cash_in_hand)} · collected today ${money(d.collected_today)}`} tone={colors.accent} onPress={() => router.push('/cash')} />
+        <ListRow icon="wallet-outline" title="Cash & expenses" detail={`Cash in hand ${money(d.cash_in_hand)} · collected today ${money(d.collected_today)}${d.wallet ? ` · wallet ${money(d.wallet.available)}` : ''}`} tone={colors.accent} onPress={() => router.push('/cash')} />
         <ListRow icon="receipt-outline" title="Add an expense" detail="Fuel, parking, a part bought locally…" tone={colors.amber} onPress={() => router.push('/expenses?new=1')} />
         <ListRow icon="cube-outline" title="Parts & stock" detail="Check stock at your branch" tone={colors.violet} onPress={() => router.push('/parts')} />
       </Card>

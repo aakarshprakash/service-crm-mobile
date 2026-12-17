@@ -136,12 +136,49 @@ export interface VoiceNote {
   created_at: string;
 }
 
+/** The office wallet: money given only for expenses, apart from the cash handed over. */
+export interface WalletBalance {
+  balance: number;
+  /** Kept for expenses waiting for approval. */
+  held: number;
+  available: number;
+}
+
+export interface WalletRow {
+  key: string;
+  type: 'topup' | 'return' | 'expense';
+  status: 'pending' | 'approved' | null;
+  date: string;
+  /** For an expense, only the part the wallet pays. */
+  amount: number;
+  claim_amount: number | null;
+  method: string | null;
+  reference_no: string | null;
+  category: string | null;
+  note: string | null;
+  call_id: string | null;
+}
+
+/** One day of a wallet, shown beside that day's cash close. */
+export interface WalletDay {
+  opening: number;
+  added: number;
+  returned: number;
+  spent: number;
+  closing: number;
+  held: number;
+  rows: WalletRow[];
+  now: WalletBalance;
+}
+
 export interface ExpenseClaim {
   id: number;
   job_id: number | null;
   expense_category_id: number;
   claim_date: string;
   amount: number;
+  /** The part their office wallet pays; the rest comes off the cash they hand over. Missing on older servers. */
+  wallet_amount?: number;
   paid_from: 'cash_in_hand' | 'own_money';
   description: string | null;
   receipt_url: string | null;
@@ -309,7 +346,10 @@ export interface CashSummary {
   /** Below zero, the office owes you that much. */
   expected_in_hand: number;
   pending_dates: string[];
-  expense_claims?: { id: number; claim_date: string; amount: number; status: string; category: string | null; call_id: string | null; description: string | null }[];
+  /** Null when you never had an office wallet. */
+  wallet?: WalletDay | null;
+  /** `amount` is the part that comes off your cash; `claim_amount` the whole bill. */
+  expense_claims?: { id: number; claim_date: string; amount: number; claim_amount?: number; wallet_amount?: number; status: string; category: string | null; call_id: string | null; description: string | null }[];
   payments: { id: number; receipt_number: string | null; method: string; amount: number; paid_at: string; call_id: string | null; customer: string | null }[];
 }
 
