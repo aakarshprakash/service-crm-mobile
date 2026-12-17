@@ -77,6 +77,25 @@ export interface Usage {
   item?: { id: number; code: string; name: string; unit_of_measure: string };
 }
 
+/** A line of a visit's bill that isn't from stock: a charge, or a spare part typed in by name. */
+export interface VisitCharge {
+  id: number;
+  type: 'service' | 'part';
+  bill_head_id: number | null;
+  /** Filled in from a part ordered for the job. */
+  job_part_id?: number | null;
+  description: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  under_warranty?: boolean;
+}
+
+/** A charge with its usual amount, set by the company under Settings. */
+export interface BillHead extends Named {
+  amount: number;
+}
+
 /** A part allocated to this technician. */
 export interface MyPart {
   id: number;
@@ -113,6 +132,8 @@ export interface Visit {
   status: string;
   /** Closed by the end-of-day setting while still running. */
   auto_closed?: boolean;
+  /** The bill it is on. */
+  invoice_id?: number | null;
   service_summary: string | null;
   action_taken?: Named | null;
   labour_charge: number;
@@ -124,6 +145,8 @@ export interface Visit {
   signed_at?: string | null;
   technician?: Named;
   inventory_usage?: Usage[];
+  /** Missing on servers from before bills had lines. */
+  charges?: VisitCharge[];
   images?: JobImage[];
   voice_notes?: VoiceNote[];
 }
@@ -198,6 +221,7 @@ export interface Payment {
   status: string;
   paid_at: string | null;
   collector?: Named | null;
+  invoice_id?: number;
 }
 
 export interface Invoice {
@@ -219,6 +243,9 @@ export interface Invoice {
   payments?: Payment[];
   /** Made or edited by the office: a visit's charges go on another bill. */
   by_office?: boolean;
+  /** Made by the office before the visit: the visit's bill takes its place. */
+  is_prebill?: boolean;
+  items?: { id: number; type: 'service' | 'part'; description: string; quantity: number; unit_price: number; total: number }[];
   upi?: { vpa: string; payee_name: string; amount: number; link: string } | null;
 }
 
@@ -327,6 +354,8 @@ export interface Lookups {
   photo_labels?: Record<string, string>;
   upi_accounts?: UpiAccount[];
   expense_categories?: Named[];
+  /** Missing on servers from before bills had lines. */
+  bill_heads?: BillHead[];
   leave_types?: { id: number; name: string; code: string | null; annual_quota: number; is_paid: boolean }[];
   /** What the app shows, set by the company under Settings. */
   tech_app?: { show_leave?: boolean };
