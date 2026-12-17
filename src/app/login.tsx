@@ -26,7 +26,7 @@ export default function Login() {
 
   const [codeNeeded, setCodeNeeded] = useState<CodeNeeded | null>(null);
 
-  const submit = async (code?: string) => {
+  const submit = async (code?: string): Promise<boolean> => {
     setBusy(true);
     setError(null);
     try {
@@ -36,9 +36,11 @@ export default function Login() {
       const err = e instanceof ApiError ? e : new ApiError(0, (e as Error).message);
       setError(err);
       if (err.field('company')) setShowCompany(true);
+      return !!err.field('code');
     } finally {
       setBusy(false);
     }
+    return false;
   };
 
   const email = form.login.trim();

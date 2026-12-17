@@ -12,7 +12,7 @@ import { colors } from '@/components/theme';
 const STATUS: Record<SalaryAdvance['status'], { text: string; tone: string }> = {
   requested: { text: 'Waiting', tone: 'pending' },
   approved: { text: 'Approved', tone: 'verified' },
-  paid: { text: 'Paid to you', tone: 'open' },
+  paid: { text: 'Paid', tone: 'open' },
   closed: { text: 'Settled', tone: 'completed' },
   rejected: { text: 'Rejected', tone: 'rejected' },
   cancelled: { text: 'Cancelled', tone: 'cancelled' },

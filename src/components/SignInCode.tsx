@@ -10,7 +10,8 @@ const WAIT = 30;
 /** Second step of signing in: the 6-digit code from the person's email or authenticator app. */
 export function SignInCode({ needed, error, busy, onSubmit, onResend, onBack }: {
   needed: CodeNeeded; error?: string; busy: boolean;
-  onSubmit: (code: string) => void; onResend: () => Promise<unknown>; onBack: () => void;
+  /** Resolves to true when the code was refused: the box is emptied for the next one. */
+  onSubmit: (code: string) => Promise<boolean>; onResend: () => Promise<unknown>; onBack: () => void;
 }) {
   const [code, setCode] = useState('');
   const [wait, setWait] = useState(WAIT);
@@ -20,6 +21,9 @@ export function SignInCode({ needed, error, busy, onSubmit, onResend, onBack }: 
     return () => clearTimeout(id);
   }, [wait]);
   const byEmail = needed.method === 'email';
+  const submit = async () => {
+    if (code.length === 6 && (await onSubmit(code))) setCode('');
+  };
 
   return (
     <View style={{ gap: 16 }}>
@@ -36,11 +40,11 @@ export function SignInCode({ needed, error, busy, onSubmit, onResend, onBack }: 
           textContentType="oneTimeCode"
           autoFocus
           maxLength={6}
-          onSubmitEditing={() => code.length === 6 && onSubmit(code)}
+          onSubmitEditing={submit}
           style={{ fontSize: 22, letterSpacing: 8, textAlign: 'center' }}
         />
       </Field>
-      <Button title="Sign in" size="lg" loading={busy} disabled={code.length !== 6} onPress={() => onSubmit(code)} />
+      <Button title="Sign in" size="lg" loading={busy} disabled={code.length !== 6} onPress={submit} />
       {byEmail && (
         <Button
           title={wait > 0 ? `Send a new code in ${wait}s` : 'Send a new code'}
