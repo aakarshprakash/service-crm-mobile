@@ -319,6 +319,9 @@ export interface Job {
 
 export const jobInvoices = (job: Job): Invoice[] => job.invoices ?? (job.invoice ? [job.invoice] : []);
 
+/** Bills that can go to the customer together: not one still waiting for the visit, nor one cancelled at zero. */
+export const issuedInvoices = (job: Job): Invoice[] => jobInvoices(job).filter((i) => !i.is_prebill && i.total_amount > 0);
+
 export interface InventoryItem {
   id: number;
   code: string;

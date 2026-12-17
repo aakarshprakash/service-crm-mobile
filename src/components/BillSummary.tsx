@@ -3,11 +3,41 @@ import { View } from 'react-native';
 import { Text } from '@/components/Text';
 import { openPdf } from '@/lib/api';
 import { dateTime, label, METHOD_LABEL, money, qty } from '@/lib/format';
-import { shareInvoiceOnWhatsapp } from '@/lib/shareInvoice';
-import type { Invoice } from '@/lib/types';
+import { shareInvoiceOnWhatsapp, shareJobInvoicesOnWhatsapp } from '@/lib/shareInvoice';
+import { issuedInvoices, type Invoice, type Job } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Button, Card, Muted, Row } from '@/components/ui';
 import { colors } from '@/components/theme';
+
+/** A job billed more than once: what the bills come to, and all of them in one PDF. */
+export function AllBills({ job }: { job: Job }) {
+  const [busy, setBusy] = useState<'pdf' | 'whatsapp' | null>(null);
+  const bills = issuedInvoices(job);
+  if (bills.length < 2) return null;
+  const sum = (pick: (i: Invoice) => number) => bills.reduce((a, i) => a + pick(i), 0);
+  const due = sum((i) => i.balance_amount);
+  const run = async (what: 'pdf' | 'whatsapp', fn: () => Promise<unknown>) => {
+    setBusy(what);
+    try {
+      await fn();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Card title={`All ${bills.length} bills together`}>
+      <Row k="Total" v={money(sum((i) => i.total_amount))} strong />
+      <Row k="Paid" v={money(sum((i) => i.paid_amount))} />
+      <Row k="Balance" v={money(due)} strong vStyle={due > 0 ? { color: colors.red } : undefined} />
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+        <Button title="One PDF" variant="secondary" size="sm" icon="documents-outline" style={{ flex: 1 }} loading={busy === 'pdf'} onPress={() => run('pdf', () => openPdf(`/jobs/${job.id}/invoices/pdf`, `invoices-${job.crm_call_id}.pdf`))} />
+        <Button title="WhatsApp" variant="secondary" size="sm" icon="logo-whatsapp" style={{ flex: 1 }} loading={busy === 'whatsapp'} onPress={() => run('whatsapp', () => shareJobInvoicesOnWhatsapp(job.id))} />
+      </View>
+    </Card>
+  );
+}
 
 /** The job's bill: GST or non-GST, the tax split, what was collected, and the invoice itself. */
 export function BillSummary({ invoice: inv, children }: { invoice: Invoice; children?: ReactNode }) {

@@ -9,12 +9,17 @@ interface ShareInfo { phone: string | null; message: string; pdf_link: string; f
  * Sends the invoice PDF with the job's details to the customer on WhatsApp. App builds without the WhatsApp module
  * (and phones where it can't attach a file) open the same message with a link to the PDF instead.
  */
-export async function shareInvoiceOnWhatsapp(invoiceId: number): Promise<void> {
-  const info = (await api.get<Envelope<ShareInfo>>(`/invoices/${invoiceId}/share`)).data;
+export const shareInvoiceOnWhatsapp = (invoiceId: number) => share(`/invoices/${invoiceId}`);
+
+/** All the bills of a job in one PDF. */
+export const shareJobInvoicesOnWhatsapp = (jobId: number) => share(`/jobs/${jobId}/invoices`);
+
+async function share(path: string): Promise<void> {
+  const info = (await api.get<Envelope<ShareInfo>>(`${path}/share`)).data;
   if (Whatsapp?.isAvailable()) {
     let file: File;
     try {
-      file = await File.downloadFileAsync(apiUrl(`/invoices/${invoiceId}/pdf`), new File(Paths.cache, info.filename), { headers: { ...authHeaders(), Accept: 'application/pdf' }, idempotent: true });
+      file = await File.downloadFileAsync(apiUrl(`${path}/pdf`), new File(Paths.cache, info.filename), { headers: { ...authHeaders(), Accept: 'application/pdf' }, idempotent: true });
     } catch {
       throw new ApiError(0, 'Couldn’t download the invoice. Check your connection and try again.');
     }

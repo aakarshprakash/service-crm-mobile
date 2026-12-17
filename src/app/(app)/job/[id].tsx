@@ -11,7 +11,7 @@ import { DASHBOARD_KEY, useTechDashboard } from '@/lib/punch';
 import { jobInvoices, type Invoice, type Job, type PreviousService } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
-import { BillSummary } from '@/components/BillSummary';
+import { AllBills, BillSummary } from '@/components/BillSummary';
 import { CollectPayment } from '@/components/CollectPayment';
 import { CustomerLocationCard, useCollectLocation } from '@/components/CustomerLocation';
 import { JobAddress, JobTags, ScheduleChip } from '@/components/JobCard';
@@ -166,6 +166,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           </Card>
         )}
 
+        <AllBills job={job} />
         {jobInvoices(job).map((inv) => (
           <BillSummary key={inv.id} invoice={inv}>
             {inv.balance_amount > 0 && !active && !inv.is_prebill && <Button title={`Collect balance ${money(inv.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(inv)} />}

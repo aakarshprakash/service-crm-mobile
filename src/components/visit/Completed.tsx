@@ -5,8 +5,8 @@ import { Text } from '@/components/Text';
 import { openPdf } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { label, METHOD_LABEL, money } from '@/lib/format';
-import { openWhatsapp, shareInvoiceOnWhatsapp } from '@/lib/shareInvoice';
-import type { Job } from '@/lib/types';
+import { openWhatsapp, shareInvoiceOnWhatsapp, shareJobInvoicesOnWhatsapp } from '@/lib/shareInvoice';
+import { issuedInvoices, type Job } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Button, Card, Icon, Row, Screen } from '@/components/ui';
 import { colors } from '@/components/theme';
@@ -15,10 +15,12 @@ import type { Done } from './useCloseVisit';
 /** After closing the visit: what was billed and collected, the invoice, and the invoice on WhatsApp for the customer. */
 export function Completed({ job, result }: { job: Job; result: Done }) {
   const { user } = useAuth();
-  const [busy, setBusy] = useState<'pdf' | 'whatsapp' | null>(null);
+  const [busy, setBusy] = useState<'pdf' | 'whatsapp' | 'all' | null>(null);
   // A visit that left the job open and billed nothing: the office's invoice still waits for the next one.
   const inv = result.invoice?.is_prebill || !result.invoice?.total_amount ? null : result.invoice;
   const finished = result.status === 'completed';
+  // Billed before on this job: the customer may want everything in one file.
+  const bills = inv ? 1 + issuedInvoices(job).filter((i) => i.id !== inv.id).length : 0;
   const balance = inv?.balance_amount ?? 0;
   // What was collected can also settle earlier bills, so this bill's own share is shown apart.
   const collected = result.payments.reduce((a, p) => a + p.amount, 0);
@@ -38,7 +40,7 @@ export function Completed({ job, result }: { job: Job; result: Done }) {
         ? 'Payment received and the invoice is ready.'
         : `The invoice is ready. ${money(balance)} is still to be paid.`;
 
-  const run = async (what: 'pdf' | 'whatsapp', fn: () => Promise<void>) => {
+  const run = async (what: 'pdf' | 'whatsapp' | 'all', fn: () => Promise<void>) => {
     setBusy(what);
     try {
       await fn();
@@ -105,6 +107,7 @@ export function Completed({ job, result }: { job: Job; result: Done }) {
             onPress={() => run('pdf', () => openPdf(`/invoices/${inv.id}/pdf`, `invoice-${inv.invoice_number.replace(/[^\w-]/g, '_')}.pdf`))}
           />
         )}
+        {bills > 1 && <Button title={`Send all ${bills} invoices in one PDF`} size="lg" variant="secondary" icon="documents-outline" loading={busy === 'all'} onPress={() => run('all', () => shareJobInvoicesOnWhatsapp(job.id))} />}
         <Button title="Back to jobs" size="lg" variant="ghost" onPress={() => router.dismissTo('/jobs')} />
       </Screen>
     </>
