@@ -6,7 +6,7 @@ import { colors } from '@/components/theme';
 import { RESULT_LABEL, type CloseVisit } from './useCloseVisit';
 
 /** How the visit ended, what was done, and a summary in the technician's words. */
-export function WorkStep({ c, stockParts, onNext, onCancelReview }: { c: CloseVisit; stockParts: number; onNext: () => void; onCancelReview: () => void }) {
+export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview }: { c: CloseVisit; stockParts: number; /** Written on the last visit: it starts this one. */ earlierSummary?: string | null; onNext: () => void; onCancelReview: () => void }) {
   const [pickAction, setPickAction] = useState(false);
   const { form, set, error: e, cancelling } = c;
   const actions = c.lookups?.action_taken_options ?? [];
@@ -44,7 +44,7 @@ export function WorkStep({ c, stockParts, onNext, onCancelReview }: { c: CloseVi
           label={cancelling ? 'Reason for cancelling' : 'Service summary'}
           required
           error={e('service_summary')}
-          hint={cancelling ? 'At least 10 characters, so the office can decide.' : form.status === 'part_pending' ? 'Write which part is needed, so the office can order it.' : undefined}
+          hint={!!earlierSummary && form.service_summary.trim() === earlierSummary.trim() ? 'This is from the last visit. Write what you did this time.' : cancelling ? 'At least 10 characters, so the office can decide.' : form.status === 'part_pending' ? 'Write which part is needed, so the office can order it.' : undefined}
         >
           <Input
             multiline

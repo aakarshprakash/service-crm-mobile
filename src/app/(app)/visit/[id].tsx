@@ -17,7 +17,7 @@ import { ComplaintCard, EarlierPhotos, PhotoThumb, thumb } from '@/components/Jo
 import { CustomerLocationCard } from '@/components/CustomerLocation';
 import { VoiceNotes } from '@/components/VoiceNotes';
 import { StepStrip, type Step, type StepItem } from '@/components/visit/StepStrip';
-import { partsCount, SparePartsStep } from '@/components/visit/SpareParts';
+import { partsCount, SparePartsStep, typedParts } from '@/components/visit/SpareParts';
 import { WorkStep } from '@/components/visit/WorkStep';
 import { BillStep } from '@/components/visit/BillStep';
 import { SignStep } from '@/components/visit/SignStep';
@@ -93,10 +93,10 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
         <SparePartsStep job={job} visit={visit} onNext={() => setStep('work')} />
       </View>
       <View style={page('work')}>
-        <WorkStep c={close} stockParts={visit.inventory_usage?.length ?? 0} onNext={() => setStep('bill')} onCancelReview={() => { close.submit.reset(); close.setReviewing(true); }} />
+        <WorkStep c={close} earlierSummary={(job.visits ?? []).filter((v) => v.id !== visit.id && v.service_summary).at(-1)?.service_summary} stockParts={visit.inventory_usage?.length ?? 0} onNext={() => setStep('bill')} onCancelReview={() => { close.submit.reset(); close.setReviewing(true); }} />
       </View>
       <View style={page('bill')}>
-        <BillStep c={close} job={job} partCount={partsCount(visit)} onNext={() => setStep('sign')} goToParts={() => setStep('parts')} />
+        <BillStep c={close} job={job} partCount={partsCount(visit)} unpriced={typedParts(visit).filter((p) => !p.unit_price && !p.under_warranty).length} onNext={() => setStep('sign')} goToParts={() => setStep('parts')} />
       </View>
       <View style={page('sign')}>
         <SignStep c={close} job={job} visit={visit} />

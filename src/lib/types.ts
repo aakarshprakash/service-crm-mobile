@@ -375,6 +375,8 @@ export interface CashSummary {
   /** Below zero, the office owes you that much. */
   expected_in_hand: number;
   pending_dates: string[];
+  /** Cash and cheques taken after the day was handed over: they go on the next hand-over. */
+  after_close?: number;
   /** Null when you never had an office wallet. */
   wallet?: WalletDay | null;
   /** `amount` is the part that comes off your cash; `claim_amount` the whole bill. */

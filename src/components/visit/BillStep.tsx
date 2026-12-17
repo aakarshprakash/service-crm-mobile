@@ -21,7 +21,7 @@ const METHODS = [
 ];
 
 /** The bill: charges from the company's bill heads (or typed in), the spare parts, the type of bill, and the payment. */
-export function BillStep({ c, job, partCount, onNext, goToParts }: { c: CloseVisit; job: Job; partCount: number; onNext: () => void; goToParts: () => void }) {
+export function BillStep({ c, job, partCount, unpriced, onNext, goToParts }: { c: CloseVisit; job: Job; partCount: number; /** Parts still without a price. */ unpriced: number; onNext: () => void; goToParts: () => void }) {
   const [adding, setAdding] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
   const [showQr, setShowQr] = useState(false);
@@ -99,6 +99,7 @@ export function BillStep({ c, job, partCount, onNext, goToParts }: { c: CloseVis
           <Pressable onPress={goToParts} accessibilityRole="button" accessibilityLabel="Change the spare parts">
             <Row k={`Spare parts${partCount ? ` (${partCount})` : ''}`} v={<Text style={{ color: colors.brand, fontWeight: '600', fontSize: 14 }}>{money(c.spares)} ›</Text>} />
           </Pressable>
+          {unpriced > 0 && <Text style={{ color: colors.amber, fontSize: 12, fontWeight: '600' }}>{unpriced > 1 ? `${unpriced} spare parts have` : 'A spare part has'} no price yet. Tap Spare parts to enter it.</Text>}
           {c.discount > 0 && <Row k="Discount by the office" v={`− ${money(c.discount)}`} vStyle={{ color: colors.green }} />}
           {c.tax > 0 && <Row k="GST added" v={`+ ${money(c.tax)}`} />}
           <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 6 }} />
@@ -183,7 +184,7 @@ export function BillStep({ c, job, partCount, onNext, goToParts }: { c: CloseVis
         onClose={() => setAdding(false)}
         title="Add a charge"
         searchPlaceholder="Search, or type your own"
-        options={heads.filter((h) => !lines.some((l) => l.bill_head_id === h.id)).map((h) => ({ value: String(h.id), label: h.name, right: h.amount ? money(h.amount) : undefined }))}
+        options={heads.filter((h) => !lines.some((l) => l.bill_head_id === h.id || l.description.trim().toLowerCase() === h.name.toLowerCase())).map((h) => ({ value: String(h.id), label: h.name, right: h.amount ? money(h.amount) : undefined }))}
         onPick={(v) => {
           const h = heads.find((x) => String(x.id) === v);
           if (h) c.setLines([...lines, newLine(h.id, h.name, toMajor(h.amount))]);

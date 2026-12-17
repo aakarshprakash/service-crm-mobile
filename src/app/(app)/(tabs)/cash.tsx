@@ -163,6 +163,8 @@ function HandOver({ s, day }: { s: CashSummary; day: string }) {
         )}
       </View>
 
+      {!!s.close && !!s.after_close && <Banner tone="info" icon="cash-outline" title={`You collected ${money(s.after_close)} after handing over`} message="Keep it with you. It goes on your next hand-over." />}
+
       <Card title="How it adds up">
         {!!s.opening_balance && <Row k={s.opening_balance < 0 ? 'Owed to you from earlier' : 'Carried from earlier'} v={money(s.opening_balance)} />}
         <Row k="Cash collected" v={`+ ${money(s.cash)}`} />
