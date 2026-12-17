@@ -8,6 +8,7 @@ import { fieldError, useApiMutation } from '@/lib/hooks';
 import { date, METHOD_LABEL, money, time, toMajor, toMinor, today } from '@/lib/format';
 import type { CashSummary } from '@/lib/types';
 import { Badge, Button, Card, ErrorView, Field, Input, ListRow, Loading, Muted, Row, Screen } from '@/components/ui';
+import { WalletCard, WalletNote } from '@/components/Wallet';
 import { colors } from '@/components/theme';
 
 interface CashCloseRow { id: number; close_date: string; expected_in_hand: number; amount_confirmed: number; status: string }
@@ -60,6 +61,8 @@ export default function Cash() {
         )}
       </Card>
 
+      <WalletCard wallet={s.wallet?.now} />
+
       {s.close ? (
         <Card>
           <Row k="Submitted" v={money(s.close.amount_confirmed)} />
@@ -68,7 +71,7 @@ export default function Cash() {
       ) : nothing ? (
         <Card>
           <Text style={{ fontWeight: '600' }}>Nothing to hand over for {date(day)}</Text>
-          <Muted>No collections, expenses or money from the office, and nothing carried forward. No cash close is needed.</Muted>
+          <Muted>Nothing collected or spent from your cash, and nothing carried forward. No cash close is needed.</Muted>
         </Card>
       ) : (
         <Card title="Close this day">
@@ -112,6 +115,7 @@ export default function Cash() {
                   {date(c.claim_date)}
                   {c.description ? ` · ${c.description}` : ''}
                 </Muted>
+                <WalletNote amount={c.claim_amount ?? c.amount} wallet={c.wallet_amount} />
               </View>
               <View style={{ alignItems: 'flex-end', gap: 4 }}>
                 <Text style={{ fontWeight: '600', color: colors.text }}>{money(c.amount)}</Text>
