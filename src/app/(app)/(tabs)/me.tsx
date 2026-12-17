@@ -14,6 +14,7 @@ import { date, hours, money, monthName, num, relative, today } from '@/lib/forma
 import type { AttendanceDay, LeaveBalance, LeaveRequest, Payslip } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { ChangePasswordForm } from '@/components/ChangePassword';
+import { MyAdvances } from '@/components/SalaryAdvance';
 import { Badge, Button, Card, DateField, Field, Icon, Input, Loading, Muted, Screen, Segmented, Sheet } from '@/components/ui';
 import { colors, dayTone } from '@/components/theme';
 
@@ -23,7 +24,7 @@ function shiftMonth(month: string, n: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-/** Self service: attendance calendar, leave, payslips and account. */
+/** Self service: attendance calendar, leave, payslips, salary advance and account. */
 export default function Me() {
   const { user, logout } = useAuth();
   // The company chooses whether leave is handled in the app (Settings → Technician app).
@@ -61,6 +62,7 @@ export default function Me() {
       <Attendance />
       {showLeave && <Leave />}
       <Payslips />
+      <MyAdvances />
       <PushCard />
       <SecurityCard />
       <AppearanceCard />

@@ -438,3 +438,21 @@ export interface NotificationItem {
   read_at: string | null;
   created_at: string;
 }
+
+/** Salary given before payday. It comes off the next salaries by itself. */
+export interface SalaryAdvance {
+  id: number;
+  user_id: number;
+  requested_amount: number;
+  amount: number;
+  outstanding: number;
+  recovered: number;
+  reason: string | null;
+  status: 'requested' | 'approved' | 'rejected' | 'cancelled' | 'paid' | 'closed';
+  months: number;
+  monthly_amount: number;
+  recover_from: string | null;
+  decision_note: string | null;
+  paid_on: string | null;
+  created_at: string;
+}
