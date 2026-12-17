@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Text } from '@/components/Text';
 import { openPdf } from '@/lib/api';
-import { dateTime, label, METHOD_LABEL, money } from '@/lib/format';
+import { dateTime, label, METHOD_LABEL, money, qty } from '@/lib/format';
+import { shareInvoiceOnWhatsapp } from '@/lib/shareInvoice';
 import type { Invoice } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Button, Card, Muted, Row } from '@/components/ui';
@@ -10,20 +11,22 @@ import { colors } from '@/components/theme';
 
 /** The job's bill: GST or non-GST, the tax split, what was collected, and the invoice itself. */
 export function BillSummary({ invoice: inv, children }: { invoice: Invoice; children?: ReactNode }) {
-  const [opening, setOpening] = useState(false);
-  const view = async () => {
-    setOpening(true);
+  const [busy, setBusy] = useState<'pdf' | 'whatsapp' | null>(null);
+  const run = async (what: 'pdf' | 'whatsapp', fn: () => Promise<unknown>) => {
+    setBusy(what);
     try {
-      await openPdf(`/invoices/${inv.id}/pdf`, `invoice-${inv.invoice_number.replace(/[^\w-]/g, '_')}.pdf`);
+      await fn();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setOpening(false);
+      setBusy(null);
     }
   };
+  const view = () => run('pdf', () => openPdf(`/invoices/${inv.id}/pdf`, `invoice-${inv.invoice_number.replace(/[^\w-]/g, '_')}.pdf`));
   return (
-    <Card title="Bill" right={<Badge text={inv.is_gst ? 'GST bill' : 'Non-GST bill'} tone={inv.is_gst ? 'verified' : 'cancelled'} />}>
+    <Card title={inv.is_prebill ? 'Bill prepared by the office' : 'Bill'} right={<Badge text={inv.is_gst ? 'GST bill' : 'Non-GST bill'} tone={inv.is_gst ? 'verified' : 'cancelled'} />}>
       <Row k="Invoice" v={inv.invoice_number} />
+      {!!inv.is_prebill && inv.items?.map((i) => <Row key={i.id} k={i.quantity === 1 ? i.description : `${i.description} × ${qty(i.quantity)}`} v={money(i.total)} />)}
       {!!inv.is_gst && (
         <>
           <Row k="Taxable value" v={money(inv.taxable_amount)} />
@@ -51,7 +54,10 @@ export function BillSummary({ invoice: inv, children }: { invoice: Invoice; chil
         </View>
       )}
       <View style={{ gap: 8, marginTop: 12 }}>
-        <Button title="View / share invoice" variant="secondary" size="sm" icon="document-text-outline" loading={opening} onPress={view} />
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button title="View invoice" variant="secondary" size="sm" icon="document-text-outline" style={{ flex: 1 }} loading={busy === 'pdf'} onPress={view} />
+          <Button title="WhatsApp" variant="secondary" size="sm" icon="logo-whatsapp" style={{ flex: 1 }} loading={busy === 'whatsapp'} onPress={() => run('whatsapp', () => shareInvoiceOnWhatsapp(inv.id))} />
+        </View>
         {children}
       </View>
     </Card>

@@ -120,6 +120,11 @@ const toIsoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pa
 const fromIsoDate = (s: string) => (ISO_DATE.test(s) ? new Date(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))) : new Date());
 
 /** A date (YYYY-MM-DD) picked from the phone's calendar. Tapping the box opens it; there is no keyboard. */
+/** Android's calendar, opened straight from a button. Nothing happens when it is cancelled. */
+export function openDatePicker(value: string, onPick: (v: string) => void, limits?: { minimumDate?: Date; maximumDate?: Date }) {
+  DateTimePickerAndroid.open({ value: fromIsoDate(value), mode: 'date', ...limits, onChange: (e: DateTimePickerEvent, d?: Date) => e.type === 'set' && d && onPick(toIsoDate(d)) });
+}
+
 export function DateField({ value, onChange, invalid, placeholder = 'Select date', minimumDate, maximumDate }: {
   value: string; onChange: (v: string) => void; invalid?: boolean; placeholder?: string; minimumDate?: Date; maximumDate?: Date;
 }) {

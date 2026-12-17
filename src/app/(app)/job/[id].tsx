@@ -16,8 +16,9 @@ import { CollectPayment } from '@/components/CollectPayment';
 import { CustomerLocationCard, useCollectLocation } from '@/components/CustomerLocation';
 import { JobAddress, JobTags, ScheduleChip } from '@/components/JobCard';
 import { ComplaintCard, EarlierPhotos, ProductCard, VisitInfoCard, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
-import { JobTimeline } from '@/components/JobTimeline';
+import { JobNotes } from '@/components/JobNotes';
 import { PunchFirst } from '@/components/PunchFirst';
+import { typedParts } from '@/components/visit/SpareParts';
 import { colors, radius } from '@/components/theme';
 
 /** Jobs already warned about a missing location in this run of the app: once is enough. */
@@ -48,7 +49,10 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const p = job.customer_product;
   const address = [c?.address, c?.city, c?.pincode].filter(Boolean).join(', ');
   const history = (job.visits ?? []).filter((v) => v.status !== 'in_progress');
-  const parts = (job.visits ?? []).flatMap((v) => v.inventory_usage ?? []);
+  const parts = (job.visits ?? []).flatMap((v) => [
+    ...(v.inventory_usage ?? []).map((u) => ({ key: `u${u.id}`, name: u.item?.name, detail: `${qty(u.quantity)} ${u.item?.unit_of_measure ?? ''} × ${money(u.unit_price)}${u.from_technician_stock ? ' · from your parts' : ''}`, total: u.total_price })),
+    ...typedParts(v).map((c) => ({ key: `c${c.id}`, name: c.description, detail: `${qty(c.quantity)} × ${money(c.unit_price)}${c.under_warranty ? ' · under warranty' : ''}`, total: c.total_price })),
+  ]);
   const phone = (c?.phone ?? '').replace(/\D/g, '');
   const finished = ['completed', 'cancelled'].includes(job.status);
   const canStart = STARTABLE.includes(job.status);
@@ -146,20 +150,17 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
         <VisitInfoCard job={job} />
         <EarlierPhotos job={job} exceptVisitId={active?.id} title="Photos on this job" />
 
-        <JobTimeline job={job} />
+        <JobNotes job={job} />
 
         {!!parts.length && (
-          <Card title="Parts used on this job" padded={false}>
+          <Card title="Spare parts on this job" padded={false}>
             {parts.map((u, i) => (
-              <View key={u.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+              <View key={u.key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '600', color: colors.text }}>{u.item?.name}</Text>
-                  <Muted>
-                    {qty(u.quantity)} {u.item?.unit_of_measure} × {money(u.unit_price)}
-                    {u.from_technician_stock ? ' · from your parts' : ''}
-                  </Muted>
+                  <Text style={{ fontWeight: '600', color: colors.text }}>{u.name}</Text>
+                  <Muted>{u.detail}</Muted>
                 </View>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total_price)}</Text>
+                <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total)}</Text>
               </View>
             ))}
           </Card>
@@ -167,7 +168,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
 
         {jobInvoices(job).map((inv) => (
           <BillSummary key={inv.id} invoice={inv}>
-            {inv.balance_amount > 0 && !active && <Button title={`Collect balance ${money(inv.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(inv)} />}
+            {inv.balance_amount > 0 && !active && !inv.is_prebill && <Button title={`Collect balance ${money(inv.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(inv)} />}
           </BillSummary>
         ))}
 

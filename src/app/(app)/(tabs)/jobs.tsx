@@ -16,7 +16,7 @@ const STATUSES: { value: Tab; label: string }[] = [
   { value: 'open', label: 'Open' },
   { value: 'in_progress', label: 'Active' },
   { value: 'pending', label: 'Pending' },
-  { value: 'part_pending', label: 'Part' },
+  { value: 'part_pending', label: 'Part pending' },
   { value: 'cancel_requested', label: 'Cancel' },
   { value: 'completed', label: 'Done' },
 ];
