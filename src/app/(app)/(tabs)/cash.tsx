@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { Text } from '@/components/Text';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { router } from 'expo-router';
 import { api, type Envelope, type Paginated } from '@/lib/api';
 import { fieldError, useApiMutation } from '@/lib/hooks';
@@ -15,11 +15,22 @@ import { colors, radius } from '@/components/theme';
 
 interface CashCloseRow { id: number; close_date: string; expected_in_hand: number; amount_confirmed: number; status: string }
 
+const CLOSES_SHOWN = 5;
+
 /** The day's hand-over: what to give the office (or what it owes you), how that adds up, and confirming it. */
 export default function Cash() {
   const [day, setDay] = useState(today());
   const q = useQuery({ queryKey: ['my-cash', day], queryFn: () => api.get<Envelope<CashSummary>>('/accounts/cash-summary', { date: day }).then((r) => r.data) });
-  const history = useQuery({ queryKey: ['my-closes'], queryFn: () => api.get<Paginated<CashCloseRow>>('/accounts/cash-close', { per_page: 10 }) });
+  const [allCloses, setAllCloses] = useState(false);
+  const history = useInfiniteQuery({
+    // Not just 'my-closes': phones still hold that list saved in its old, unpaged shape.
+    queryKey: ['my-closes', 'pages'],
+    queryFn: ({ pageParam }) => api.get<Paginated<CashCloseRow>>('/accounts/cash-close', { page: pageParam, per_page: 10 }),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.meta.current_page < last.meta.last_page ? last.meta.current_page + 1 : undefined),
+  });
+  const closes = history.data?.pages.flatMap((p) => p.data) ?? [];
+  const closesTotal = history.data?.pages[0]?.meta.total ?? closes.length;
 
   if (q.isPending) return <Loading />;
   if (!q.data) return <ErrorView error={q.error} onRetry={q.refetch} />;
@@ -85,9 +96,9 @@ export default function Cash() {
         </Card>
       )}
 
-      {!!history.data?.data.length && (
+      {!!closes.length && (
         <Card title="Earlier hand-overs" padded={false}>
-          {history.data.data.map((c, i) => {
+          {(allCloses ? closes : closes.slice(0, CLOSES_SHOWN)).map((c, i) => {
             const difference = c.amount_confirmed - Math.max(0, c.expected_in_hand);
             return (
               <View key={c.id} style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
@@ -100,6 +111,18 @@ export default function Cash() {
               </View>
             );
           })}
+          {closesTotal > CLOSES_SHOWN && (
+            <View style={{ gap: 8, padding: 14, borderTopWidth: 1, borderTopColor: colors.border }}>
+              {!allCloses ? (
+                <Button title={`Show all ${closesTotal}`} icon="chevron-down" variant="secondary" size="sm" onPress={() => setAllCloses(true)} />
+              ) : (
+                <>
+                  {history.hasNextPage && <Button title={`Show more (${closesTotal - closes.length} left)`} icon="chevron-down" variant="secondary" size="sm" loading={history.isFetchingNextPage} onPress={() => history.fetchNextPage()} />}
+                  <Button title="Show less" icon="chevron-up" variant="ghost" size="sm" onPress={() => setAllCloses(false)} />
+                </>
+              )}
+            </View>
+          )}
         </Card>
       )}
     </Screen>

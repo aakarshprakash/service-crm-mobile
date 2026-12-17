@@ -60,7 +60,8 @@ export default function Home() {
           </View>
           <Button title={onDuty ? 'Punch out' : 'Punch in'} size="sm" icon={onDuty ? 'log-out-outline' : 'finger-print-outline'} variant={onDuty ? 'secondary' : 'success'} loading={punching} onPress={punch} />
         </View>
-        {!!d.attendance?.shift && (
+        {/* The rules matter before punching in; once on duty they are only in the way. */}
+        {!onDuty && !!d.attendance?.shift && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
             <Icon name="time-outline" size={16} color={colors.muted} />
             <Muted style={{ flex: 1, fontSize: 12 }}>
@@ -68,13 +69,13 @@ export default function Home() {
             </Muted>
           </View>
         )}
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
+        {!onDuty && <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border }}>
           <Icon name={d.attendance?.geofence && d.attendance.geofence !== 'off' ? 'locate-outline' : 'globe-outline'} size={16} color={colors.muted} />
           <Muted style={{ flex: 1, fontSize: 12 }}>
             {punchRuleText(d.attendance)}
-            {!onDuty && d.attendance?.require_punch_in !== false ? ' You need to be punched in to start a service.' : ''}
+            {d.attendance?.require_punch_in !== false ? ' You need to be punched in to start a service.' : ''}
           </Muted>
-        </View>
+        </View>}
       </Card>
 
       {d.active_visit && (
@@ -91,22 +92,21 @@ export default function Home() {
       )}
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <StatTile label="Open" icon="briefcase-outline" value={d.counts.open} tone={colors.brand} onPress={() => router.push({ pathname: '/jobs', params: { status: 'open' } })} />
-        <StatTile label="In progress" icon="construct-outline" value={d.counts.in_progress} tone={colors.accent} onPress={() => router.push({ pathname: '/jobs', params: { status: 'in_progress' } })} />
-        <StatTile label="Pending" icon="time-outline" value={d.counts.pending} tone={colors.red} onPress={() => router.push({ pathname: '/jobs', params: { status: 'pending' } })} />
+        <StatTile label="To do" icon="briefcase-outline" value={d.counts.open + d.counts.in_progress} tone={colors.brand} onPress={() => router.push({ pathname: '/jobs', params: { status: 'todo' } })} />
+        <StatTile label="Pending" icon="time-outline" value={d.counts.pending + (d.counts.part_pending ?? 0) + (d.counts.cancel_requested ?? 0)} tone={colors.red} onPress={() => router.push({ pathname: '/jobs', params: { status: 'waiting' } })} />
+        <StatTile label="Done" icon="checkmark-circle-outline" value={d.counts.completed} tone={colors.accent} onPress={() => router.push({ pathname: '/jobs', params: { status: 'done' } })} />
+      </View>
+
+      <View style={{ gap: 10 }}>
+        <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text, marginTop: 4 }}>Today’s jobs</Text>
+        {!d.today.length ? <Muted>No jobs for today. New ones show up here.</Muted> : d.today.map((j) => <JobCard key={j.id} job={j} />)}
       </View>
 
       <Card padded={false}>
-        <ListRow first icon="clipboard-outline" title="My jobs" detail={`${d.counts.completed} completed`} onPress={() => router.push('/jobs')} />
-        <ListRow icon="wallet-outline" title="Cash & expenses" detail={`Cash in hand ${money(d.cash_in_hand)} · collected today ${money(d.collected_today)}${d.wallet ? ` · wallet ${money(d.wallet.available)}` : ''}`} tone={colors.accent} onPress={() => router.push('/cash')} />
+        <ListRow first icon="wallet-outline" title="Cash & expenses" detail={`Cash in hand ${money(d.cash_in_hand)} · collected today ${money(d.collected_today)}${d.wallet ? ` · wallet ${money(d.wallet.available)}` : ''}`} tone={colors.accent} onPress={() => router.push('/cash')} />
         <ListRow icon="receipt-outline" title="Add an expense" detail="Fuel, parking, a part bought locally…" tone={colors.amber} onPress={() => router.push('/expenses?new=1')} />
         <ListRow icon="cube-outline" title="Spare parts & stock" detail="Check stock at your branch" tone={colors.violet} onPress={() => router.push('/parts')} />
       </Card>
-
-      <View style={{ gap: 10 }}>
-        <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 4 }}>Today & overdue</Text>
-        {!d.today.length ? <Muted>No visits scheduled for today.</Muted> : d.today.map((j) => <JobCard key={j.id} job={j} />)}
-      </View>
 
       {!!assets.data?.length && (
         <Card title={`My assets (${assets.data.length})`} padded={false}>

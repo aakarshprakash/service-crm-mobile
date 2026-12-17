@@ -57,6 +57,25 @@ export function Card({ children, title, right, style, padded = true }: { childre
   );
 }
 
+/** A card that shows one line until it is tapped. `always` stays in view: something still to do shouldn't be hidden. */
+export function Fold({ title, detail, detailColor, right, always, children }: { title: string; detail?: string; detailColor?: string; right?: string; always?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.card}>
+      <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${title}${right ? `, ${right}` : ''}. ${open ? 'Hide' : 'Show'} details`} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 16, opacity: pressed ? 0.6 : 1 })}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.cardTitle}>{title}</Text>
+          {!!detail && <Text style={{ fontSize: 13, color: detailColor ?? colors.muted, fontWeight: detailColor ? '700' : '400' }}>{detail}</Text>}
+        </View>
+        {!!right && <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{right}</Text>}
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
+      </Pressable>
+      {open && <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>{children}</View>}
+      {!!always && <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>{always}</View>}
+    </View>
+  );
+}
+
 type Variant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
 
 export function Button({

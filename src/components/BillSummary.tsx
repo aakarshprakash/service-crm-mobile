@@ -6,7 +6,7 @@ import { dateTime, label, METHOD_LABEL, money, qty } from '@/lib/format';
 import { shareInvoiceOnWhatsapp, shareJobInvoicesOnWhatsapp } from '@/lib/shareInvoice';
 import { issuedInvoices, type Invoice, type Job } from '@/lib/types';
 import { toast } from '@/components/toast';
-import { Badge, Button, Card, Muted, Row } from '@/components/ui';
+import { Button, Fold, Muted, Row } from '@/components/ui';
 import { colors } from '@/components/theme';
 
 /** A job billed more than once: what the bills come to, and all of them in one PDF. */
@@ -27,19 +27,18 @@ export function AllBills({ job }: { job: Job }) {
     }
   };
   return (
-    <Card title={`All ${bills.length} bills together`}>
-      <Row k="Total" v={money(sum((i) => i.total_amount))} strong />
+    <Fold title={`All ${bills.length} bills together`} right={money(sum((i) => i.total_amount))} detail={due > 0 ? `${money(due)} still to pay` : 'Fully paid'} detailColor={due > 0 ? colors.red : colors.green}>
       <Row k="Paid" v={money(sum((i) => i.paid_amount))} />
       <Row k="Balance" v={money(due)} strong vStyle={due > 0 ? { color: colors.red } : undefined} />
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
         <Button title="One PDF" variant="secondary" size="sm" icon="documents-outline" style={{ flex: 1 }} loading={busy === 'pdf'} onPress={() => run('pdf', () => openPdf(`/jobs/${job.id}/invoices/pdf`, `invoices-${job.crm_call_id}.pdf`))} />
         <Button title="WhatsApp" variant="secondary" size="sm" icon="logo-whatsapp" style={{ flex: 1 }} loading={busy === 'whatsapp'} onPress={() => run('whatsapp', () => shareJobInvoicesOnWhatsapp(job.id))} />
       </View>
-    </Card>
+    </Fold>
   );
 }
 
-/** The job's bill: GST or non-GST, the tax split, what was collected, and the invoice itself. */
+/** The job's bill on one line: its total and whether it's paid. Tapped: the tax split, what was collected, and the invoice itself. */
 export function BillSummary({ invoice: inv, children }: { invoice: Invoice; children?: ReactNode }) {
   const [busy, setBusy] = useState<'pdf' | 'whatsapp' | null>(null);
   const run = async (what: 'pdf' | 'whatsapp', fn: () => Promise<unknown>) => {
@@ -54,8 +53,15 @@ export function BillSummary({ invoice: inv, children }: { invoice: Invoice; chil
   };
   const view = () => run('pdf', () => openPdf(`/invoices/${inv.id}/pdf`, `invoice-${inv.invoice_number.replace(/[^\w-]/g, '_')}.pdf`));
   return (
-    <Card title={inv.is_prebill ? 'Bill prepared by the office' : 'Bill'} right={<Badge text={inv.is_gst ? 'GST bill' : 'Non-GST bill'} tone={inv.is_gst ? 'verified' : 'cancelled'} />}>
+    <Fold
+      title={inv.is_prebill ? 'Bill prepared by the office' : `Bill ${inv.invoice_number}`}
+      right={money(inv.total_amount)}
+      detail={inv.is_prebill ? 'Not collected yet' : inv.balance_amount > 0 ? `${money(inv.balance_amount)} still to pay` : 'Fully paid'}
+      detailColor={inv.is_prebill ? undefined : inv.balance_amount > 0 ? colors.red : colors.green}
+      always={children}
+    >
       <Row k="Invoice" v={inv.invoice_number} />
+      <Row k="Bill type" v={inv.is_gst ? 'GST bill' : 'Non-GST bill'} />
       {!!inv.is_prebill && inv.items?.map((i) => <Row key={i.id} k={i.quantity === 1 ? i.description : `${i.description} × ${qty(i.quantity)}`} v={money(i.total)} />)}
       {!!inv.is_gst && (
         <>
@@ -88,8 +94,7 @@ export function BillSummary({ invoice: inv, children }: { invoice: Invoice; chil
           <Button title="View invoice" variant="secondary" size="sm" icon="document-text-outline" style={{ flex: 1 }} loading={busy === 'pdf'} onPress={view} />
           <Button title="WhatsApp" variant="secondary" size="sm" icon="logo-whatsapp" style={{ flex: 1 }} loading={busy === 'whatsapp'} onPress={() => run('whatsapp', () => shareInvoiceOnWhatsapp(inv.id))} />
         </View>
-        {children}
       </View>
-    </Card>
+    </Fold>
   );
 }

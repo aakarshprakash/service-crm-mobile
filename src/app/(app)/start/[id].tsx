@@ -11,6 +11,7 @@ import type { Job, Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { ProductFields, callPayload, checkCallForm, initialCallForm, type CallForm } from '@/components/CallDetails';
 import { ComplaintCard } from '@/components/JobDetails';
+import { AlternateNumber } from '@/components/AlternateNumber';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
 import { PunchFirst } from '@/components/PunchFirst';
 import { Banner, BottomBar, Button, Card, Empty, ErrorView, FlowSteps, Loading, Muted, Screen, Segmented } from '@/components/ui';
@@ -122,7 +123,7 @@ function StartForm({ job }: { job: Job }) {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ flex: 1 }}>
               <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{c?.name}</Text>
-              <Muted>{c?.phone}{c?.alt_phone ? ` · ${c.alt_phone}` : ''}</Muted>
+              <Muted>{c?.phone}</Muted>
               {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
             </View>
             <View style={{ gap: 6 }}>
@@ -130,22 +131,22 @@ function StartForm({ job }: { job: Job }) {
               {!!c?.alt_phone?.trim() && <Button title="Alternate" size="sm" variant="secondary" icon="call-outline" onPress={() => Linking.openURL(`tel:${c.alt_phone!.trim()}`)} />}
             </View>
           </View>
-          <Muted style={{ fontSize: 12, marginTop: 8 }}>Customer details wrong? Ask the office to correct them.</Muted>
+          <AlternateNumber job={job} />
+          <Muted style={{ fontSize: 12, marginTop: 8 }}>Other customer details wrong? Ask the office to correct them.</Muted>
         </Card>
 
         <CustomerLocationCard job={job} />
 
-        <ComplaintCard job={job} title="Job summary" note="Found something different? Write it in the service summary when you finish." />
-        <Muted>Add what’s missing, such as the serial number or purchase date. It’s saved when you start.</Muted>
+        <ComplaintCard job={job} />
         <ProductFields job={job} form={form} set={set} error={(f) => local[f] ?? errors?.field(f)} scanHint="Scanned. It’s saved when you start the service." />
 
-        <Card title="How are you serving this call?">
+        <Card title="Where are you doing this job?">
           <Segmented
             value={type}
             onChange={(v) => { setType(v); setLocError(null); }}
             options={[
               { value: 'on_site', label: 'On site', icon: 'location-outline' },
-              { value: 'tele_call', label: 'Tele call', icon: 'call-outline' },
+              { value: 'tele_call', label: 'By phone', icon: 'call-outline' },
               { value: 'office', label: 'Office', icon: 'business-outline' },
             ]}
           />

@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Alert, Image, Pressable, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Alert, BackHandler, Image, Pressable, View } from 'react-native';
 import { Text } from '@/components/Text';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
 import { api, type Envelope } from '@/lib/api';
@@ -14,6 +14,7 @@ import { toast } from '@/components/toast';
 import { BottomBar, Button, Card, Empty, ErrorView, Icon, Loading, Muted, Screen } from '@/components/ui';
 import { ProductFields, callPayload, checkCallForm, initialCallForm, type CallForm } from '@/components/CallDetails';
 import { ComplaintCard, EarlierPhotos, PhotoThumb, thumb } from '@/components/JobDetails';
+import { AlternateNumber } from '@/components/AlternateNumber';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
 import { VoiceNotes } from '@/components/VoiceNotes';
 import { StepStrip, type Step, type StepItem } from '@/components/visit/StepStrip';
@@ -51,14 +52,14 @@ function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
   return <OpenVisit job={job.data} visit={visit.data} onDone={setDone} />;
 }
 
-/** Call → Photos → Spare parts → Work done → Bill → Sign-off → Review. */
+/** Photos → Spare parts → Work done → Bill → Sign-off → Review. The job's details, checked before starting, are one tap away. */
 function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d: Done) => void }) {
-  const [step, setStep] = useState<Step>('call');
+  const [step, setStep] = useState<Step>('photos');
+  const [details, setDetails] = useState(false);
   const queuedPhotos = useUploads(visit.id).filter((u) => u.kind === 'image').length;
   const close = useCloseVisit({ job, visit, onDone, goTo: setStep });
   const problem = (keys: string[]) => keys.some((k) => !!close.local[k]);
   const steps: StepItem[] = [
-    { key: 'call', label: 'Call' },
     { key: 'photos', label: 'Photos', count: (visit.images?.filter((i) => i.type !== 'signature').length ?? 0) + (visit.voice_notes?.length ?? 0) + queuedPhotos },
     { key: 'parts', label: 'Spare parts', count: partsCount(visit) },
     { key: 'work', label: 'Work done', problem: problem(['status', 'action_taken_id', 'service_summary']) },
@@ -70,21 +71,50 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
           { key: 'sign' as const, label: 'Sign-off', problem: problem(['signature']) },
         ]),
   ];
-  const page = (key: Step) => ({ flex: 1, display: step === key && !close.reviewing ? 'flex' : 'none' }) as const;
+  const page = (key: Step) => ({ flex: 1, display: step === key && !close.reviewing && !details ? 'flex' : 'none' }) as const;
+
+  // The phone's back button goes one page back; from the first page it leaves, and the visit keeps running.
+  const at = steps.findIndex((s) => s.key === step);
+  const before = steps[at - 1]?.key;
+  const { reviewing, setReviewing } = close;
+  const sending = close.submit.isPending;
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        if (sending) return true;
+        if (details) setDetails(false);
+        else if (reviewing) setReviewing(false);
+        else if (before) setStep(before);
+        else return false;
+        return true;
+      });
+      return () => sub.remove();
+    }, [sending, details, reviewing, setReviewing, before]),
+  );
 
   return (
     <>
-      <Stack.Screen options={{ title: job.crm_call_id }} />
+      <Stack.Screen
+        options={{
+          title: job.customer?.name ?? job.crm_call_id,
+          headerRight: () => (
+            <Pressable onPress={() => !sending && setDetails((d) => !d)} hitSlop={12} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.5 : 1 })}>
+              <Icon name={details ? 'close' : 'information-circle-outline'} size={20} color={colors.brand} />
+              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 14 }}>{details ? 'Close' : 'Job details'}</Text>
+            </Pressable>
+          ),
+        }}
+      />
       <View style={{ backgroundColor: colors.navy, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <Text style={{ color: colors.onBrand, fontWeight: '600' }}>
-          <Icon name="timer-outline" size={16} color={colors.onBrand} /> {label(visit.service_type)}
+          <Icon name="timer-outline" size={16} color={colors.onBrand} /> {job.crm_call_id}
         </Text>
         <VisitTimer start={visit.start_time} />
       </View>
-      {!close.reviewing && <StepStrip steps={steps} current={step} onPick={setStep} />}
+      {!close.reviewing && !details && <StepStrip steps={steps} current={step} onPick={setStep} />}
       {/* All stay mounted, so moving between pages never loses what's been typed in another. */}
-      <View style={page('call')}>
-        <CallTab job={job} visit={visit} onNext={() => setStep('photos')} />
+      <View style={{ flex: 1, display: details ? 'flex' : 'none' }}>
+        <DetailsPage job={job} visit={visit} onDone={() => setDetails(false)} />
       </View>
       <View style={page('photos')}>
         <PhotosTab job={job} visit={visit} onNext={() => setStep('parts')} />
@@ -101,7 +131,7 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
       <View style={page('sign')}>
         <SignStep c={close} job={job} visit={visit} />
       </View>
-      {close.reviewing && <Review c={close} visit={visit} goTo={setStep} />}
+      {close.reviewing && !details && <Review c={close} visit={visit} goTo={setStep} />}
     </>
   );
 }
@@ -119,7 +149,7 @@ function VisitTimer({ start }: { start: string }) {
 }
 
 /** The job summary as the office wrote it (read-only), and the unit: locked fields shown, the rest editable. */
-function CallTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () => void }) {
+function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: () => void }) {
   const c = job.customer;
   const [form, setForm] = useState(() => initialCallForm(job));
   const [local, setLocal] = useState<Record<string, string>>({});
@@ -131,7 +161,7 @@ function CallTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () =>
     invalidate: [['tech-job', String(job.id)]],
     toastValidation: false,
     success: 'Saved',
-    onSuccess: onNext,
+    onSuccess: onDone,
   });
   const e = (n: string) => local[n] ?? fieldError(m.error, n);
   const save = () => {
@@ -148,13 +178,14 @@ function CallTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () =>
         <Text style={{ fontWeight: '700', color: colors.text }}>{c?.name}</Text>
         <Muted>{c?.phone}</Muted>
         {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
+        <AlternateNumber job={job} />
       </Card>
       <CustomerLocationCard job={job} />
-      <ComplaintCard job={job} title="Job summary" note="Write what you found and did in the service summary when you complete the visit." />
-      <ProductFields job={job} form={form} set={set} error={e} scanHint="Scanned. Tap “Save & continue” to keep it." />
+      <ComplaintCard job={job} />
+      <ProductFields job={job} form={form} set={set} error={e} scanHint="Scanned. Tap “Save details” to keep it." />
     </Screen>
     <BottomBar>
-      <Button title="Save & continue" size="lg" icon="arrow-forward" style={{ flex: 1 }} loading={m.isPending} onPress={save} />
+      <Button title="Save details" size="lg" icon="checkmark" style={{ flex: 1 }} loading={m.isPending} onPress={save} />
     </BottomBar>
     </>
   );

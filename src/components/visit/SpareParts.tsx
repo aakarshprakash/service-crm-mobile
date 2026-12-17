@@ -35,7 +35,7 @@ export function SparePartsStep({ job, visit, onNext }: { job: Job; visit: Visit;
       <Screen onRefresh={refresh}>
         <Card title="Spare parts on this visit" right={<Text style={{ fontWeight: '800', color: colors.text }}>{money(partsTotal(visit))}</Text>} padded={false}>
           {!stock.length && !typed.length ? (
-            <Empty icon="cube-outline" title="No spare parts yet" message="Add the parts you used. They go on the customer’s invoice." />
+            <Empty icon="cube-outline" title="No spare parts added" message="Used a part? Add it below and it goes on the customer’s bill. If not, tap Next." />
           ) : (
             <>
               {typed.map((c, i) => {
@@ -75,9 +75,9 @@ export function SparePartsStep({ job, visit, onNext }: { job: Job; visit: Visit;
               ))}
             </>
           )}
-          <View style={{ flexDirection: 'row', gap: 8, padding: 14, borderTopWidth: 1, borderTopColor: colors.border }}>
-            <Button title="From stock" icon="cube-outline" variant="secondary" style={{ flex: 1 }} onPress={() => setPicking(true)} />
-            <Button title="Type a part" icon="create-outline" variant="secondary" style={{ flex: 1 }} onPress={() => setTyping('new')} />
+          <View style={{ gap: 10, padding: 14, borderTopWidth: 1, borderTopColor: colors.border }}>
+            <AddPart title="Add part from stock" hint="Parts you carry, or from the branch" onPress={() => setPicking(true)} />
+            <AddPart title="Add other part" hint="Not in stock? Write its name and price" onPress={() => setTyping('new')} />
           </View>
         </Card>
         <EarlierParts job={job} exceptVisitId={visit.id} />
@@ -88,6 +88,19 @@ export function SparePartsStep({ job, visit, onNext }: { job: Job; visit: Visit;
       {picking && <StockSheet visit={visit} onClose={() => setPicking(false)} onAdded={refresh} />}
       {typing && <TypedPartSheet visit={visit} part={typing === 'new' ? null : typing} onClose={() => setTyping(null)} onSaved={refresh} />}
     </>
+  );
+}
+
+/** One way to add a part: says what it does and when to use it. */
+function AddPart({ title, hint, onPress }: { title: string; hint: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title} accessibilityHint={hint} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.brand, backgroundColor: colors.brandSoft, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name="add-circle" size={28} color={colors.brand} />
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontWeight: '700', fontSize: 16, color: colors.brand }}>{title}</Text>
+        <Text style={{ fontSize: 13, color: colors.textSoft }}>{hint}</Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -156,7 +169,7 @@ function TypedPartSheet({ visit, part, onClose, onSaved }: { visit: Visit; part:
     <Sheet
       open
       onClose={onClose}
-      title={part ? 'Edit spare part' : 'Type a spare part'}
+      title={part ? 'Edit spare part' : 'Add other part'}
       footer={
         <>
           <Button title="Cancel" variant="secondary" style={{ flex: 1 }} onPress={onClose} />
@@ -223,7 +236,7 @@ function StockSheet({ visit, onClose, onAdded }: { visit: Visit; onClose: () => 
     <Sheet
       open
       onClose={onClose}
-      title={picked ? 'Add from stock' : 'Choose from stock'}
+      title={picked ? 'Price and quantity' : 'Add part from stock'}
       top={picked ? undefined : <Input value={search} onChangeText={setSearch} placeholder="Search by name or code" autoCorrect={false} accessibilityLabel="Search by name or code" />}
       footer={picked ? (
         <>
@@ -263,7 +276,7 @@ function StockSheet({ visit, onClose, onAdded }: { visit: Visit; onClose: () => 
               {items.isPending ? (
                 <Loading />
               ) : !items.data?.data.length ? (
-                <Muted style={{ padding: 16 }}>No part matches “{debounced}”. Close this and tap “Type a part” to add it by name.</Muted>
+                <Muted style={{ padding: 16 }}>No part matches “{debounced}”. Close this and tap “Add other part” to write its name and price.</Muted>
               ) : (
                 items.data.data.map((it, i) => {
                   const stock = Number(it.stock_total ?? 0);

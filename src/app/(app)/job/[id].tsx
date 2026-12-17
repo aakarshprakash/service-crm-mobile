@@ -10,7 +10,8 @@ import { fieldError, isGone, useApiMutation } from '@/lib/hooks';
 import { DASHBOARD_KEY, useTechDashboard } from '@/lib/punch';
 import { jobInvoices, type Invoice, type Job, type PreviousService } from '@/lib/types';
 import { toast } from '@/components/toast';
-import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
+import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Fold, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
+import { AlternateNumber } from '@/components/AlternateNumber';
 import { AllBills, BillSummary } from '@/components/BillSummary';
 import { CollectPayment } from '@/components/CollectPayment';
 import { CustomerLocationCard, useCollectLocation } from '@/components/CustomerLocation';
@@ -124,7 +125,6 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{c?.name}</Text>
           <Muted>
             {c?.phone}
-            {c?.alt_phone ? ` · ${c.alt_phone}` : ''}
             {c?.crm_id ? ` · CRM ID ${c.crm_id}` : ''}
           </Muted>
           <View style={{ marginTop: 10 }}>
@@ -136,6 +136,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
             <Action icon="logo-whatsapp" label="WhatsApp" color={colors.whatsapp} onPress={() => Linking.openURL(`https://wa.me/${phone.length === 10 ? '91' + phone : phone}`)} />
             <Action icon="navigate" label="Directions" color={colors.brand} onPress={() => Linking.openURL(mapsLink(job, true) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)} />
           </View>
+          <AlternateNumber job={job} />
         </Card>
 
         {!finished && job.status !== 'cancel_requested' && <CustomerLocationCard job={job} />}
@@ -145,7 +146,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
         <View style={{ marginTop: 2 }}>
           <JobTags job={job} />
         </View>
-        <ComplaintCard job={job} title="Job summary" />
+        <ComplaintCard job={job} />
         <ProductCard job={job} />
         <VisitInfoCard job={job} />
         <EarlierPhotos job={job} exceptVisitId={active?.id} title="Photos on this job" />
@@ -153,9 +154,9 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
         <JobNotes job={job} />
 
         {!!parts.length && (
-          <Card title="Spare parts on this job" padded={false}>
+          <Fold title={`Spare parts used (${parts.length})`} right={money(parts.reduce((a, u) => a + u.total, 0))}>
             {parts.map((u, i) => (
-              <View key={u.key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+              <View key={u.key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
                 <View style={{ flex: 1 }}>
                   <Text style={{ fontWeight: '600', color: colors.text }}>{u.name}</Text>
                   <Muted>{u.detail}</Muted>
@@ -163,7 +164,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
                 <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total)}</Text>
               </View>
             ))}
-          </Card>
+          </Fold>
         )}
 
         <AllBills job={job} />
@@ -174,9 +175,9 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
         ))}
 
         {!!history.length && (
-          <Card title="Visits on this job" padded={false}>
+          <Fold title={`Earlier visits (${history.length})`} detail={`Last one ${date(history.map((v) => v.start_time).sort().at(-1)!)}`}>
             {history.map((v, i) => (
-              <View key={v.id} style={{ padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, gap: 2 }}>
+              <View key={v.id} style={{ paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, gap: 2 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                   <Text style={{ fontWeight: '600', color: colors.text }}>{date(v.start_time)}</Text>
                   <Badge text={v.status} />
@@ -187,7 +188,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
                 {v.service_summary && <Text style={{ color: colors.text, fontSize: 13 }}>{v.service_summary}</Text>}
               </View>
             ))}
-          </Card>
+          </Fold>
         )}
 
         <PreviousServices jobId={job.id} />

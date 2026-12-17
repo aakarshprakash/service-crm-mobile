@@ -24,7 +24,7 @@ export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview
   return (
     <>
       <Screen>
-        <Field label="Visit result" required error={e('status')}>
+        <Field label="How did the visit end?" required error={e('status')}>
           <Segmented columns={2} value={form.status} onChange={(v) => set('status', v)} options={(['completed', 'pending', 'part_pending', 'cancelled'] as const).map((value) => ({ value, label: RESULT_LABEL[value] }))} />
         </Field>
         {cancelling && (
