@@ -1,7 +1,7 @@
 import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { api, ApiError, type Envelope } from './api';
 import { getPosition } from './location';
-import type { Job, PunchRules, Visit } from './types';
+import type { Job, PunchRules, Visit, WalletBalance } from './types';
 
 export interface TechDashboard {
   counts: { open: number; in_progress: number; pending: number; completed: number };
@@ -12,6 +12,8 @@ export interface TechDashboard {
   attendance?: PunchRules;
   cash_in_hand: number;
   collected_today: number;
+  /** Null when they never had an office wallet. */
+  wallet?: WalletBalance | null;
   active_visit: (Visit & { job: { id: number; crm_call_id: string } }) | null;
 }
 
