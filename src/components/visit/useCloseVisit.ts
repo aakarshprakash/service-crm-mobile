@@ -52,7 +52,9 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
   const [local, setLocal] = useState<Problems>({});
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
-    if (local[k]) setLocal((l) => ({ ...l, [k]: '' }));
+    // Another result has other rules: what was marked for the last one no longer holds.
+    if (k === 'status') setLocal({});
+    else if (local[k]) setLocal((l) => ({ ...l, [k]: '' }));
   };
 
   // ---- The bill ---------------------------------------------------------------
