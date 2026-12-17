@@ -180,6 +180,8 @@ export interface Invoice {
   sgst_amount?: number;
   igst_amount?: number;
   payments?: Payment[];
+  /** Made or edited by the office: a visit's charges go on another bill. */
+  by_office?: boolean;
   upi?: { vpa: string; payee_name: string; amount: number; link: string } | null;
 }
 
@@ -245,8 +247,13 @@ export interface Job {
   /** Photos from every visit on the job, so earlier work stays visible on a return visit. */
   images?: JobImage[];
   visits?: Visit[];
+  /** The bill the next visit's charges go on. */
   invoice?: Invoice | null;
+  /** Every bill of the job. Servers from before a job could have several don't send it: see jobInvoices(). */
+  invoices?: Invoice[];
 }
+
+export const jobInvoices = (job: Job): Invoice[] => job.invoices ?? (job.invoice ? [job.invoice] : []);
 
 export interface InventoryItem {
   id: number;

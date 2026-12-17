@@ -37,7 +37,7 @@ export function BillSummary({ invoice: inv, children }: { invoice: Invoice; chil
       <Row k="Balance" v={money(inv.balance_amount)} strong vStyle={inv.balance_amount > 0 ? { color: colors.red } : undefined} />
       {!!inv.payments?.length && (
         <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border, gap: 6 }}>
-          <Text style={{ fontWeight: '700', color: colors.text, fontSize: 13 }}>Collected on this job</Text>
+          <Text style={{ fontWeight: '700', color: colors.text, fontSize: 13 }}>Collected on this bill</Text>
           {inv.payments.map((p) => (
             <View key={p.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}>
               <Muted style={{ flex: 1 }}>

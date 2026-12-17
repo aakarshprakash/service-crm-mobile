@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { callAge, date, dateTime, label, money, qty, schedule } from '@/lib/format';
 import { fieldError, isGone, useApiMutation } from '@/lib/hooks';
 import { DASHBOARD_KEY, useTechDashboard } from '@/lib/punch';
-import type { Job, PreviousService } from '@/lib/types';
+import { jobInvoices, type Invoice, type Job, type PreviousService } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
 import { BillSummary } from '@/components/BillSummary';
@@ -38,7 +38,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const qc = useQueryClient();
   const dash = useTechDashboard().data;
   const [punchFirst, setPunchFirst] = useState(false);
-  const [collecting, setCollecting] = useState(false);
+  const [collecting, setCollecting] = useState<Invoice | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
   const { collect, locating } = useCollectLocation(job);
@@ -165,11 +165,11 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           </Card>
         )}
 
-        {job.invoice && (
-          <BillSummary invoice={job.invoice}>
-            {job.invoice.balance_amount > 0 && !active && <Button title={`Collect balance ${money(job.invoice.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(true)} />}
+        {jobInvoices(job).map((inv) => (
+          <BillSummary key={inv.id} invoice={inv}>
+            {inv.balance_amount > 0 && !active && <Button title={`Collect balance ${money(inv.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(inv)} />}
           </BillSummary>
-        )}
+        ))}
 
         {!!history.length && (
           <Card title="Visits on this job" padded={false}>
@@ -219,15 +219,15 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           router.push({ pathname: '/start/[id]', params: { id: job.id } });
         }}
       />
-      {collecting && job.invoice && (
+      {collecting && (
         <CollectPayment
-          invoiceId={job.invoice.id}
-          due={job.invoice.balance_amount}
+          invoiceId={collecting.id}
+          due={collecting.balance_amount}
           note={`Job ${job.crm_call_id}`}
           branchId={job.branch_id}
-          onClose={() => setCollecting(false)}
+          onClose={() => setCollecting(null)}
           onDone={() => {
-            setCollecting(false);
+            setCollecting(null);
             refetch();
           }}
         />

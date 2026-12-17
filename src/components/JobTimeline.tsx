@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { dateTime, label, METHOD_LABEL, money, qty } from '@/lib/format';
 import { useAuth } from '@/lib/auth';
 import { fieldError, useApiMutation } from '@/lib/hooks';
-import type { Job } from '@/lib/types';
+import { jobInvoices, type Job } from '@/lib/types';
 import { Button, Card, Field, Icon, Input, type IconName } from '@/components/ui';
 import { colors } from '@/components/theme';
 
@@ -37,11 +37,12 @@ function entries(job: Job, me: number | undefined): Entry[] {
       out.push({ key: `u${u.id}`, at: u.created_at, icon: 'cube', tone: colors.violet, title: `Part used: ${u.item?.name ?? 'Part'} × ${qty(u.quantity)}`, detail: [money(u.total_price), v.technician?.name].filter(Boolean).join(' · ') });
     }
   }
-  const inv = job.invoice;
-  if (inv?.generated_at) out.push({ key: 'inv', at: inv.generated_at, icon: 'receipt', tone: colors.sky, title: `Invoice ${inv.invoice_number}`, detail: `${inv.is_gst ? 'GST bill' : 'Non-GST bill'} · ${money(inv.total_amount)}` });
-  for (const p of inv?.payments ?? []) {
-    if (!p.paid_at || p.collector?.id !== me) continue;
-    out.push({ key: `p${p.id}`, at: p.paid_at, icon: 'cash', tone: colors.green, title: `${money(p.amount)} collected by ${METHOD_LABEL[p.method] ?? label(p.method)}`, detail: [p.receipt_number && `Receipt ${p.receipt_number}`, p.collector?.name].filter(Boolean).join(' · ') });
+  for (const inv of jobInvoices(job)) {
+    if (inv.generated_at) out.push({ key: `i${inv.id}`, at: inv.generated_at, icon: 'receipt', tone: colors.sky, title: `Invoice ${inv.invoice_number}`, detail: `${inv.is_gst ? 'GST bill' : 'Non-GST bill'} · ${money(inv.total_amount)}` });
+    for (const p of inv.payments ?? []) {
+      if (!p.paid_at || p.collector?.id !== me) continue;
+      out.push({ key: `p${p.id}`, at: p.paid_at, icon: 'cash', tone: colors.green, title: `${money(p.amount)} collected by ${METHOD_LABEL[p.method] ?? label(p.method)}`, detail: [p.receipt_number && `Receipt ${p.receipt_number}`, p.collector?.name].filter(Boolean).join(' · ') });
+    }
   }
   return out.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
 }

@@ -10,7 +10,7 @@ export interface BillPreview {
   visit_charges: number;
   /** GST on this visit's lines (added on top when the bill is GST exclusive). */
   visit_tax: number;
-  /** The whole job bill after this visit, and what is still to pay on it. */
+  /** The bill after this visit, and what is still to pay on all the job's bills. */
   total: number;
   tax: number;
   paid: number;
@@ -30,7 +30,7 @@ function useDebounced<T>(value: T, ms: number): T {
  * The server's figures for a GST-exclusive bill, so the technician collects exactly what the invoice will say:
  * same lines and rounding as the bill, and a payment above the balance is refused.
  */
-export function useBillPreview(visitId: number, body: { labour_charge: number; spare_charge: number; is_gst: boolean | null; prices_include_gst: boolean | null }, enabled: boolean) {
+export function useBillPreview(visitId: number, body: { labour_charge: number; spare_charge: number; is_gst: boolean | null; prices_include_gst: boolean | null; new_invoice: boolean }, enabled: boolean) {
   const args = useDebounced(body, 400);
   const settled = JSON.stringify(args) === JSON.stringify(body);
   const q = useQuery({

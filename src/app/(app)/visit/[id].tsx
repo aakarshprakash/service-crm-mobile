@@ -12,7 +12,7 @@ import { fieldError, isGone, useApiMutation, useLookups, useMyParts, useNow } fr
 import { label, METHOD_LABEL, money, qty, toMajor, toMinor } from '@/lib/format';
 import { tryPosition } from '@/lib/location';
 import { useBillPreview } from '@/lib/billPreview';
-import type { InventoryItem, Invoice, Job, Payment, Visit } from '@/lib/types';
+import { jobInvoices, type InventoryItem, type Invoice, type Job, type Payment, type Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { Badge, Banner, BottomBar, Button, Card, Empty, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Row, Screen, Segmented, Sheet, Stepper, type IconName } from '@/components/ui';
 import { UpiSheet } from '@/components/UpiSheet';
@@ -418,7 +418,11 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const qc = useQueryClient();
   const { data: lookups } = useLookups();
   const usageTotal = (visit.inventory_usage ?? []).reduce((a, u) => a + u.total_price, 0);
-  const previousBalance = job.invoice?.balance_amount ?? 0;
+  const previousBalance = jobInvoices(job).reduce((sum, i) => sum + i.balance_amount, 0);
+  // The bill these charges can be added to. The office's own bill is never changed by a visit.
+  const visitsBill = job.invoice && !job.invoice.by_office ? job.invoice : null;
+  const [ownBill, setOwnBill] = useState(false);
+  const addTo = ownBill ? null : visitsBill;
   const [form, setForm] = useState({
     status: 'completed' as VisitResult,
     action_taken_id: '',
@@ -437,13 +441,13 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const [isGst, setIsGst] = useState<boolean | null>(null);
   const gstBill = isGst ?? billing?.job_bills !== 'non_gst';
   // Chosen when the bill is first made. After that it may already be with the customer, so accounts change it.
-  const chooseBillType = !!billing?.gst_registered && !job.invoice;
+  const chooseBillType = !!billing?.gst_registered && !addTo;
   // GST inclusive / exclusive: chosen with a new bill (starting from Settings → GST); an existing bill keeps its own.
   // Servers from before job GST styles don't send job_prices, and their job bills always include GST.
   const styleKnown = billing?.job_prices !== undefined;
   const [inclusiveChoice, setInclusiveChoice] = useState<boolean | null>(null);
-  const inclusive = job.invoice ? job.invoice.prices_include_gst !== false : inclusiveChoice ?? billing?.job_prices !== 'before_gst';
-  const billIsGst = job.invoice ? !!job.invoice.is_gst : chooseBillType && gstBill;
+  const inclusive = addTo ? addTo.prices_include_gst !== false : inclusiveChoice ?? billing?.job_prices !== 'before_gst';
+  const billIsGst = addTo ? !!addTo.is_gst : chooseBillType && gstBill;
   const cancelling = form.status === 'cancelled';
   const partsOnVisit = visit.inventory_usage?.length ?? 0;
   // Parts added or removed on the Parts step update the charge; this form stays open between steps.
@@ -467,7 +471,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
   const onTop = styleKnown && billIsGst && !inclusive && !cancelling && total > 0;
   const preview = useBillPreview(
     visit.id,
-    { labour_charge: toMinor(form.labour_charge), spare_charge: toMinor(form.spare_charge), is_gst: chooseBillType ? gstBill : null, prices_include_gst: chooseBillType && styleKnown ? inclusive : null },
+    { labour_charge: toMinor(form.labour_charge), spare_charge: toMinor(form.spare_charge), is_gst: chooseBillType ? gstBill : null, prices_include_gst: chooseBillType && styleKnown ? inclusive : null, new_invoice: ownBill },
     onTop,
   );
   const addedGst = onTop ? preview.data?.visit_tax ?? 0 : 0;
@@ -504,6 +508,7 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
         amount_collected: !cancelling && collects ? collected : 0,
         payment_reference: cancelling || both ? null : form.payment_reference || null,
         ...(!cancelling && both && { upi_amount: upiPart, upi_reference: form.payment_reference || null }),
+        new_invoice: !cancelling && total > 0 && ownBill,
         is_gst: !cancelling && chooseBillType ? gstBill : null,
         prices_include_gst: !cancelling && chooseBillType && styleKnown && gstBill ? inclusive : null,
         ...(pos ?? {}),
@@ -627,7 +632,8 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
                 <Muted>Nothing to collect.</Muted>
               )}
               {onTop && <Row k="Includes GST added on top" v={money(addedGst)} />}
-              {(chooseBillType || job.invoice) && total > 0 && <Row k="Bill" v={billIsGst ? (styleKnown && !inclusive ? 'GST bill · GST on top' : 'GST bill') : 'Non-GST bill'} />}
+              {total > 0 && visitsBill && <Row k="Invoice" v={addTo ? `Added to ${addTo.invoice_number}` : 'New invoice'} />}
+              {(chooseBillType || addTo) && total > 0 && <Row k="Bill" v={billIsGst ? (styleKnown && !inclusive ? 'GST bill · GST on top' : 'GST bill') : 'Non-GST bill'} />}
             </ReviewCard>
           )}
 
@@ -722,6 +728,21 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
                 </Field>
               </View>
             </View>
+            {total > 0 && visitsBill && (
+              <Field label="Invoice" hint={addTo ? `Added to ${addTo.invoice_number}, a ${addTo.is_gst ? 'GST' : 'non-GST'} bill of ${money(addTo.total_amount)}${addTo.is_gst && styleKnown && !inclusive ? ' with GST added on top' : ''}.` : `This visit gets its own invoice. ${visitsBill.invoice_number} stays as it is.`}>
+                <Segmented
+                  value={addTo ? 'add' : 'new'}
+                  onChange={(v) => {
+                    setOwnBill(v === 'new');
+                    setForm((f) => ({ ...f, amount_collected: '' }));
+                  }}
+                  options={[{ value: 'add', label: 'Add to last invoice' }, { value: 'new', label: 'New invoice' }]}
+                />
+              </Field>
+            )}
+            {total > 0 && !visitsBill && !!job.invoice && (
+              <Muted>The office already made {jobInvoices(job).map((i) => `${i.invoice_number} (${money(i.total_amount)})`).join(', ')}. These charges go on a new invoice: enter only what is not billed yet.</Muted>
+            )}
             {chooseBillType && total > 0 && (
               <Field
                 label="Bill type"
@@ -740,11 +761,6 @@ function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onD
                   />
                 )}
               </Field>
-            )}
-            {!!job.invoice && total > 0 && (
-              <Muted>
-                This adds to {job.invoice.invoice_number}, a {job.invoice.is_gst ? 'GST' : 'non-GST'} bill{job.invoice.is_gst && styleKnown && !inclusive ? ' with GST added on top' : ''}.
-              </Muted>
             )}
             <Card>
               <Row k={onTop ? 'Charges' : 'This visit'} v={money(total)} />
