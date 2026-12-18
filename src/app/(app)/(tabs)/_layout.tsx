@@ -62,7 +62,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: 'Home', headerTitle: () => <Brand />, tabBarIcon: icon('home-outline', 'home') }} />
       <Tabs.Screen name="jobs" options={{ title: 'My jobs', tabBarIcon: icon('clipboard-outline', 'clipboard') }} />
       <Tabs.Screen name="cash" options={{ title: 'Cash & expenses', tabBarLabel: 'Cash', tabBarIcon: icon('wallet-outline', 'wallet') }} />
-      <Tabs.Screen name="parts" options={{ title: 'Parts', tabBarIcon: icon('cube-outline', 'cube') }} />
+      <Tabs.Screen name="parts" options={{ title: 'Spare parts', tabBarIcon: icon('cube-outline', 'cube') }} />
       <Tabs.Screen name="me" options={{ title: 'Me', tabBarIcon: icon('person-circle-outline', 'person-circle') }} />
     </Tabs>
   );

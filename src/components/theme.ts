@@ -112,6 +112,7 @@ function buildTones() {
     cancel_requested: { fg: colors.red, bg: colors.redSoft },
     completed: { fg: colors.green, bg: colors.greenSoft },
     cancelled: { fg: colors.muted, bg: colors.chip },
+    rescheduled: { fg: colors.brand, bg: colors.brandSoft },
     approved: { fg: colors.green, bg: colors.greenSoft },
     rejected: { fg: colors.red, bg: colors.redSoft },
     paid: { fg: colors.green, bg: colors.greenSoft },

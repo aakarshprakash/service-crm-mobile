@@ -137,6 +137,7 @@ export function monthName(month: string): string {
 export const METHOD_LABEL: Record<string, string> = {
   cash: 'Cash',
   upi: 'UPI',
+  cash_upi: 'Cash + UPI',
   cheque: 'Cheque',
   bank_transfer: 'Bank transfer',
   credit: 'Credit',

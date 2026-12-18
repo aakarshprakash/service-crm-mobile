@@ -6,8 +6,8 @@ import { useLookups } from '@/lib/hooks';
 import { toast } from '@/components/toast';
 import { date, dateTime, label, schedule } from '@/lib/format';
 import type { CustomerProduct, Job, JobImage } from '@/lib/types';
-import { Button, Card, Icon, Muted } from '@/components/ui';
-import { colors, radius } from '@/components/theme';
+import { Button, Card, Fold, Icon, Muted } from '@/components/ui';
+import { colors } from '@/components/theme';
 
 const CALL_TYPE: Record<string, string> = { crm_call: 'CRM call', walk_in: 'Walk-in', referral: 'Referral', portal: 'Customer portal' };
 const WARRANTY: Record<string, string> = { in_warranty: 'In warranty', extended: 'Extended warranty', amc: 'AMC', out_of_warranty: 'Out of warranty' };
@@ -22,15 +22,13 @@ export const warrantyText = (p?: CustomerProduct | null) => {
   return `${WARRANTY[p.warranty_type] ?? label(p.warranty_type)}${covered}`;
 };
 
-/** A label and its value, stacked: reads well for long values on a phone. Missing values say so instead of a dash. */
-export function Detail({ k, v, locked, wide, children }: { k: string; v?: string | null; locked?: boolean; wide?: boolean; children?: ReactNode }) {
+/** A label and its value, stacked: reads well for long values on a phone. Nothing recorded, nothing shown. */
+export function Detail({ k, v }: { k: string; v?: string | null }) {
+  if (!v) return null;
   return (
-    <View style={{ flexBasis: wide ? '100%' : '47%', flexGrow: 1, gap: 2 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>{k}</Text>
-        {locked && <Icon name="lock-closed" size={11} color={colors.faint} />}
-      </View>
-      {children ?? <Text style={{ color: v ? colors.text : colors.faint, fontSize: 15, fontWeight: v ? '600' : '400' }}>{v || 'Not recorded'}</Text>}
+    <View style={{ flexBasis: '47%', flexGrow: 1, gap: 2 }}>
+      <Text style={{ color: colors.muted, fontSize: 12, fontWeight: '600' }}>{k}</Text>
+      <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{v}</Text>
     </View>
   );
 }
@@ -40,21 +38,23 @@ function Grid({ children }: { children: ReactNode }) {
 }
 
 /** What the customer reported, as the office logged it. Read-only for the technician. */
-export function ComplaintCard({ job, title = 'Complaint', note }: { job: Job; title?: string; note?: string }) {
+export function ComplaintCard({ job }: { job: Job }) {
+  const known = !!(job.complaint_type?.name || job.complaint_summary?.name || job.complaint_details);
   return (
-    <Card title={title} right={<LockedTag />}>
-      <View style={{ gap: 14 }}>
-        <Grid>
-          <Detail k="Service type" v={job.complaint_type?.name} locked />
-          <Detail k="Breakdown / complaint" v={job.complaint_summary?.name} locked />
-        </Grid>
-        <Detail k="Job summary" locked wide>
-          <View style={{ backgroundColor: colors.bg, borderRadius: radius.sm, padding: 12, borderLeftWidth: 3, borderLeftColor: colors.brand }}>
-            <Text style={{ color: job.complaint_details ? colors.text : colors.faint, fontSize: 15, lineHeight: 21 }}>{job.complaint_details || 'No summary written.'}</Text>
-          </View>
-        </Detail>
-        {note && <Muted style={{ fontSize: 12 }}>{note}</Muted>}
-      </View>
+    <Card title="What the customer reported">
+      {known ? (
+        <View style={{ gap: 14 }}>
+          {!!(job.complaint_type?.name || job.complaint_summary?.name) && (
+            <Grid>
+              <Detail k="Service type" v={job.complaint_type?.name} />
+              <Detail k="Problem" v={job.complaint_summary?.name} />
+            </Grid>
+          )}
+          {!!job.complaint_details && <Text style={{ color: colors.text, fontSize: 15, lineHeight: 21 }}>{job.complaint_details}</Text>}
+        </View>
+      ) : (
+        <Muted>The office didn’t write anything. Ask the customer what the problem is.</Muted>
+      )}
     </Card>
   );
 }
@@ -90,7 +90,7 @@ export function ProductCard({ job }: { job: Job }) {
 /** When, how urgent, how it came in and where: the web job form's visit step. */
 export function VisitInfoCard({ job }: { job: Job }) {
   return (
-    <Card title="Visit">
+    <Fold title="More about this job" detail={`Job number ${job.crm_call_id}`}>
       <Grid>
         <Detail k="Visit date & time" v={schedule(job.scheduled_at).text} />
         <Detail k="Priority" v={label(job.priority)} />
@@ -101,16 +101,7 @@ export function VisitInfoCard({ job }: { job: Job }) {
         <Detail k="Logged" v={dateTime(job.created_at)} />
         {!!job.customer_satisfaction_code && <Detail k="Satisfaction code" v={job.customer_satisfaction_code} />}
       </Grid>
-    </Card>
-  );
-}
-
-export function LockedTag({ text = 'Set by office' }: { text?: string }) {
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.chip, borderRadius: 999, paddingHorizontal: 8, paddingVertical: 3 }}>
-      <Icon name="lock-closed" size={11} color={colors.muted} />
-      <Text style={{ color: colors.muted, fontSize: 11, fontWeight: '600' }}>{text}</Text>
-    </View>
+    </Fold>
   );
 }
 

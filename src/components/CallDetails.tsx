@@ -6,7 +6,7 @@ import { label } from '@/lib/format';
 import type { Job } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
-import { Detail, LockedTag, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
+import { Detail, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
 import { Button, Card, DateField, Field, Icon, Input, Sheet } from '@/components/ui';
 import { colors, radius } from '@/components/theme';
 
@@ -124,13 +124,22 @@ export function ProductFields({ job, form, set, error, scanHint = 'Scanned.' }: 
   // Locked by what's saved on the job, not what's typed: filling a gap doesn't lock it until it's saved.
   const locked = { brand: brandOf(p), type: productTypeOf(p), category: job.product_category ?? null };
   const anyLocked = Object.values(locked).some(Boolean);
+  // Usually only the model and serial number are needed. The rest opens on request, or when something in it must be filled in.
+  const [more, setMore] = useState(false);
+  const mustOpen = (form.warranty_type === 'in_warranty' && !form.purchase_date) || ['warranty_type', 'purchase_date', 'warranty_expiry', 'dealer_id'].some((k) => !!error(k));
+  const showMore = more || mustOpen;
+  // Only split units have a second serial.
+  const typeName = locked.type ?? lookups?.categories?.find((c) => String(c.id) === form.category_id)?.name ?? '';
+  const outdoor = !!form.outdoor_serial_no || /\bac\b|a\/c|air ?con|split/i.test(`${typeName} ${locked.category ?? ''}`);
+  const serials: ['serial_no' | 'outdoor_serial_no', string][] = [['serial_no', 'Serial number']];
+  if (outdoor || showMore) serials.push(['outdoor_serial_no', 'Outdoor unit serial']);
 
   if (!p && !adding) {
     return (
       <Card title="Product">
         {!!locked.category && (
           <View style={{ marginBottom: 12 }}>
-            <Detail k="Product category" v={locked.category} locked />
+            <Detail k="Product category" v={locked.category} />
           </View>
         )}
         <Text style={{ color: colors.muted, marginBottom: 10 }}>No product on this job yet.</Text>
@@ -140,19 +149,19 @@ export function ProductFields({ job, form, set, error, scanHint = 'Scanned.' }: 
   }
 
   return (
-    <Card title="Product" right={anyLocked ? <LockedTag text="Locked fields set by office" /> : undefined}>
+    <Card title="Product">
       <View style={{ gap: 14 }}>
         {anyLocked && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 14, backgroundColor: colors.bg, borderRadius: radius.sm, padding: 12 }}>
-            {!!locked.brand && <Detail k="Brand" v={locked.brand} locked />}
-            {!!locked.type && <Detail k="Product type" v={locked.type} locked />}
-            {!!locked.category && <Detail k="Product category" v={locked.category} locked />}
+            <Detail k="Brand" v={locked.brand} />
+            <Detail k="Product type" v={locked.type} />
+            <Detail k="Product category" v={locked.category} />
           </View>
         )}
         {!locked.brand && <PickerField title="Brand" value={form.brand_id} options={lookups?.brands} onChange={(v) => set('brand_id', v)} error={error('brand_id')} />}
         {!locked.type && <PickerField title="Product type" value={form.category_id} options={lookups?.categories} onChange={(v) => set('category_id', v)} error={error('category_id')} />}
         <ModelInput value={form.model_no} onChange={(v) => set('model_no', v)} brandId={form.brand_id} error={error('model_no')} />
-        {([['serial_no', 'Serial no.'], ['outdoor_serial_no', 'Outdoor unit serial']] as const).map(([key, title]) => (
+        {serials.map(([key, title]) => (
           <Field key={key} label={title} error={error(key)}>
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <Input value={form[key]} autoCapitalize="characters" onChangeText={(v) => set(key, v)} style={{ flex: 1 }} placeholder="Type or scan" />
@@ -167,18 +176,23 @@ export function ProductFields({ job, form, set, error, scanHint = 'Scanned.' }: 
             </View>
           </Field>
         ))}
-        <PickerField title="Warranty" value={form.warranty_type} options={WARRANTY} onChange={(v) => set('warranty_type', v)} error={error('warranty_type')} clearable />
-        <DateInput
-          title="Purchase date"
-          value={form.purchase_date}
-          onChange={(v) => set('purchase_date', v)}
-          error={error('purchase_date')}
-          maximumDate={new Date()}
-          required={form.warranty_type === 'in_warranty'}
-          hint={form.warranty_type === 'in_warranty' ? 'Needed for a unit in warranty. See the bill or warranty card.' : undefined}
-        />
-        <DateInput title="Warranty expiry" value={form.warranty_expiry} onChange={(v) => set('warranty_expiry', v)} error={error('warranty_expiry')} />
-        <PickerField title="Dealer" value={form.dealer_id} options={lookups?.dealers} onChange={(v) => set('dealer_id', v)} error={error('dealer_id')} clearable />
+        {!showMore && <Button title="Add warranty, dates or dealer" icon="chevron-down" variant="ghost" size="sm" onPress={() => setMore(true)} />}
+        {showMore && (
+          <>
+          <PickerField title="Warranty" value={form.warranty_type} options={WARRANTY} onChange={(v) => set('warranty_type', v)} error={error('warranty_type')} clearable />
+          <DateInput
+            title="Purchase date"
+            value={form.purchase_date}
+            onChange={(v) => { setMore(true); set('purchase_date', v); }}
+            error={error('purchase_date')}
+            maximumDate={new Date()}
+            required={form.warranty_type === 'in_warranty'}
+            hint={form.warranty_type === 'in_warranty' ? 'Needed for a unit in warranty. See the bill or warranty card.' : undefined}
+          />
+          <DateInput title="Warranty expiry" value={form.warranty_expiry} onChange={(v) => set('warranty_expiry', v)} error={error('warranty_expiry')} />
+          <PickerField title="Dealer (shop it was bought from)" value={form.dealer_id} options={lookups?.dealers} onChange={(v) => set('dealer_id', v)} error={error('dealer_id')} clearable />
+          </>
+        )}
       </View>
       <BarcodeScanner
         open={!!scanFor}

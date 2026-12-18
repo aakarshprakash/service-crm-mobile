@@ -14,6 +14,7 @@ import { date, hours, money, monthName, num, relative, today } from '@/lib/forma
 import type { AttendanceDay, LeaveBalance, LeaveRequest, Payslip } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { ChangePasswordForm } from '@/components/ChangePassword';
+import { MyAdvances } from '@/components/SalaryAdvance';
 import { Badge, Button, Card, DateField, Field, Icon, Input, Loading, Muted, Screen, Segmented, Sheet } from '@/components/ui';
 import { colors, dayTone } from '@/components/theme';
 
@@ -23,7 +24,7 @@ function shiftMonth(month: string, n: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
-/** Self service: attendance calendar, leave, payslips and account. */
+/** Self service: attendance calendar, leave, payslips, salary advance and account. */
 export default function Me() {
   const { user, logout } = useAuth();
   // The company chooses whether leave is handled in the app (Settings → Technician app).
@@ -61,6 +62,7 @@ export default function Me() {
       <Attendance />
       {showLeave && <Leave />}
       <Payslips />
+      <MyAdvances />
       <PushCard />
       <SecurityCard />
       <AppearanceCard />
@@ -195,6 +197,8 @@ function Attendance() {
     queryFn: () => api.get<Envelope<{ days: AttendanceDay[]; summary: { present: number; paid_leave: number; unpaid_leave: number; absent: number; minutes: number; late_days?: number } }>>('/my/attendance', { month }).then((r) => r.data),
   });
   const d = q.data;
+  // The server counts today as absent until the first punch. Until the day is over it is only "not punched in yet".
+  const notYet = d?.days.some((x) => x.date === today() && x.status === 'absent') ? today() : null;
   const first = d?.days[0] ? new Date(d.days[0].date + 'T00:00:00').getDay() : 0;
   const offset = (first + 6) % 7;
   const [selected, setSelected] = useState<AttendanceDay | null>(null);
@@ -228,12 +232,12 @@ function Attendance() {
               <View key={`b${i}`} style={{ width: `${100 / 7}%` }} />
             ))}
             {d.days.map((day) => {
-              const t = dayTone[day.status] ?? dayTone.future!;
+              const t = day.date === notYet ? dayTone.future! : (dayTone[day.status] ?? dayTone.future!);
               return (
                 <Pressable key={day.date} onPress={() => setSelected(day)} style={{ width: `${100 / 7}%`, padding: 2 }}>
                   <View style={{ aspectRatio: 1, borderRadius: 8, backgroundColor: t.bg, alignItems: 'center', justifyContent: 'center', borderWidth: day.date === today() ? 2 : 0, borderColor: colors.brand }}>
                     <Text style={{ color: t.fg, fontWeight: '700', fontSize: 13 }}>{Number(day.date.slice(8))}</Text>
-                    <Text style={{ color: t.fg, fontSize: 9 }}>{day.code}</Text>
+                    <Text style={{ color: t.fg, fontSize: 9 }}>{day.date === notYet ? '' : day.code}</Text>
                     {(!!day.late_minutes || !!day.early_minutes) && <View style={{ position: 'absolute', top: 4, right: 4, width: 6, height: 6, borderRadius: 3, backgroundColor: colors.red }} />}
                   </View>
                 </Pressable>
@@ -245,7 +249,7 @@ function Attendance() {
               [
                 ['Present', num(d.summary.present)],
                 ['Leave', num(d.summary.paid_leave)],
-                ['Absent', num(d.summary.absent + d.summary.unpaid_leave)],
+                ['Absent', num(d.summary.absent + d.summary.unpaid_leave - (notYet ? 1 : 0))],
                 ['Late', String(d.summary.late_days ?? 0)],
                 ['Hours', hours(d.summary.minutes)],
               ] as const
@@ -260,7 +264,7 @@ function Attendance() {
             <View style={{ marginTop: 12, backgroundColor: colors.bg, borderRadius: 10, padding: 12 }}>
               <Text style={{ fontWeight: '600', color: colors.text }}>{date(selected.date)}</Text>
               <Muted>
-                {selected.status.replace('_', ' ')}
+                {selected.date === notYet ? 'Not punched in yet' : selected.status.replace('_', ' ')}
                 {selected.in ? ` · in ${selected.in}` : ''}
                 {selected.out ? ` · out ${selected.out}` : ''}
                 {selected.minutes ? ` · ${hours(selected.minutes)}` : ''}

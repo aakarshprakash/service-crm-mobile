@@ -39,7 +39,7 @@ function MyParts() {
       refreshing={q.isRefetching}
       onRefresh={q.refetch}
       contentContainerStyle={{ padding: 16, paddingTop: 4, gap: 8 }}
-      ListEmptyComponent={<Empty icon="cube-outline" title="No parts with you" message="Parts the office allocates to you show here, ready to add to a job." />}
+      ListEmptyComponent={<Empty icon="cube-outline" title="No spare parts with you" message="Spare parts the office allocates to you show here, ready to add to a job." />}
       renderItem={({ item: p }) => (
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, backgroundColor: colors.card, borderRadius: 12, borderWidth: 1, borderColor: colors.border, padding: 14 }}>
           <View style={{ flex: 1 }}>
