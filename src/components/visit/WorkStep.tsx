@@ -6,7 +6,7 @@ import { colors } from '@/components/theme';
 import { RESULT_LABEL, type CloseVisit } from './useCloseVisit';
 
 /** How the visit ended, what was done, and a summary in the technician's words. */
-export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview }: { c: CloseVisit; stockParts: number; /** Written on the last visit: it starts this one. */ earlierSummary?: string | null; onNext: () => void; onCancelReview: () => void }) {
+export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview, onReschedule }: { c: CloseVisit; stockParts: number; /** Written on the last visit: it starts this one. */ earlierSummary?: string | null; onNext: () => void; onCancelReview: () => void; /** Customer not available: move the visit instead. */ onReschedule: () => void }) {
   const [pickAction, setPickAction] = useState(false);
   const { form, set, error: e, cancelling } = c;
   const actions = c.lookups?.action_taken_options ?? [];
@@ -25,11 +25,21 @@ export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview
     <>
       <Screen>
         <Field label="How did the visit end?" required error={e('status')}>
-          <Segmented columns={2} value={form.status} onChange={(v) => set('status', v)} options={(['completed', 'pending', 'part_pending', 'cancelled'] as const).map((value) => ({ value, label: RESULT_LABEL[value] }))} />
+          <Segmented<string>
+            columns={2}
+            value={form.status}
+            onChange={(v) => (v === 'reschedule' ? onReschedule() : set('status', v as typeof form.status))}
+            options={[...(['completed', 'pending', 'part_pending', 'cancelled'] as const).map((value) => ({ value, label: RESULT_LABEL[value] })), { value: 'reschedule', label: 'Reschedule', icon: 'calendar-outline' as const }]}
+          />
         </Field>
         {cancelling && (
           <Banner tone="danger" icon="hourglass-outline" title="The office must approve this" message="The job stays open until they decide. Nothing is billed on this visit.">
             {stockParts > 0 && <Text style={{ color: colors.red, fontWeight: '700' }}>Remove the {stockParts > 1 ? `${stockParts} parts` : 'part'} taken from stock on the Spare parts page first.</Text>}
+          </Banner>
+        )}
+        {cancelling && (
+          <Banner tone="info" icon="calendar-outline" title="Customer not available?" message="Don’t cancel. Reschedule the visit to another day instead.">
+            <Button title="Reschedule visit" variant="secondary" size="sm" icon="calendar-outline" onPress={onReschedule} />
           </Banner>
         )}
         {(form.status === 'pending' || form.status === 'part_pending') && (

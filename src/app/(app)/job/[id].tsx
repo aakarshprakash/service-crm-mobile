@@ -19,6 +19,7 @@ import { JobAddress, JobTags, ScheduleChip } from '@/components/JobCard';
 import { ComplaintCard, EarlierPhotos, ProductCard, VisitInfoCard, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
 import { JobNotes } from '@/components/JobNotes';
 import { PunchFirst } from '@/components/PunchFirst';
+import { RescheduleVisit } from '@/components/RescheduleVisit';
 import { typedParts } from '@/components/visit/SpareParts';
 import { colors, radius } from '@/components/theme';
 
@@ -43,6 +44,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const [collecting, setCollecting] = useState<Invoice | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const { collect, locating } = useCollectLocation(job);
 
   const active = job.visits?.find((v) => v.status === 'in_progress');
@@ -57,6 +59,8 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const phone = (c?.phone ?? '').replace(/\D/g, '');
   const finished = ['completed', 'cancelled'].includes(job.status);
   const canStart = STARTABLE.includes(job.status);
+  // Customer not at home or wants another day: the technician moves the visit, the job stays theirs.
+  const canReschedule = canStart || (job.status === 'in_progress' && !!active);
   const missingLocation = c?.lat == null && !finished && job.status !== 'cancel_requested';
 
   // Ask as soon as the job opens: the technician may well be standing at the customer's place.
@@ -136,6 +140,12 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
             <Action icon="logo-whatsapp" label="WhatsApp" color={colors.whatsapp} onPress={() => Linking.openURL(`https://wa.me/${phone.length === 10 ? '91' + phone : phone}`)} />
             <Action icon="navigate" label="Directions" color={colors.brand} onPress={() => Linking.openURL(mapsLink(job, true) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)} />
           </View>
+          {canReschedule && (
+            <View style={{ marginTop: 12, gap: 4 }}>
+              <Button title="Reschedule visit" variant="secondary" icon="calendar-outline" onPress={() => setRescheduling(true)} />
+              <Muted style={{ textAlign: 'center', fontSize: 12 }}>Customer not available? Pick a new day and time.</Muted>
+            </View>
+          )}
           <AlternateNumber job={job} />
         </Card>
 
@@ -235,14 +245,15 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           }}
         />
       )}
-      <CancelRequest job={job} open={cancelling} onClose={() => setCancelling(false)} />
+      <CancelRequest job={job} open={cancelling} onClose={() => setCancelling(false)} onReschedule={() => { setCancelling(false); setRescheduling(true); }} />
+      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning={!!active} />
       <ResumeRequest job={job} open={resuming} onClose={() => setResuming(false)} />
     </>
   );
 }
 
 /** The technician can only ask: the job stays with them until the office approves or rejects it. */
-function CancelRequest({ job, open, onClose }: { job: Job; open: boolean; onClose: () => void }) {
+function CancelRequest({ job, open, onClose, onReschedule }: { job: Job; open: boolean; onClose: () => void; onReschedule: () => void }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
   const m = useApiMutation(() => api.post(`/jobs/${job.id}/cancel-request`, { reason: reason.trim() }), {
@@ -268,6 +279,9 @@ function CancelRequest({ job, open, onClose }: { job: Job; open: boolean; onClos
         </>
       }
     >
+      <Banner tone="info" icon="calendar-outline" title="Customer not available?" message="Don’t cancel. Reschedule the visit to another day instead.">
+        <Button title="Reschedule visit" variant="secondary" size="sm" icon="calendar-outline" onPress={onReschedule} />
+      </Banner>
       <Muted>The office decides. Until then the job shows as waiting, and if they reject it, it comes back to you.</Muted>
       <Field label="Reason" required error={fieldError(m.error, 'reason') ?? fieldError(m.error, 'job')} hint="At least 10 characters, so the office can decide.">
         <Input multiline maxLength={500} value={reason} onChangeText={setReason} placeholder="Why should this job be cancelled?" />

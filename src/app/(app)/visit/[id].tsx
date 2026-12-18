@@ -16,6 +16,7 @@ import { ProductFields, callPayload, checkCallForm, initialCallForm, type CallFo
 import { ComplaintCard, EarlierPhotos, PhotoThumb, thumb } from '@/components/JobDetails';
 import { AlternateNumber } from '@/components/AlternateNumber';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
+import { RescheduleVisit } from '@/components/RescheduleVisit';
 import { VoiceNotes } from '@/components/VoiceNotes';
 import { StepStrip, type Step, type StepItem } from '@/components/visit/StepStrip';
 import { partsCount, SparePartsStep, typedParts } from '@/components/visit/SpareParts';
@@ -56,6 +57,7 @@ function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
 function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d: Done) => void }) {
   const [step, setStep] = useState<Step>('photos');
   const [details, setDetails] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const queuedPhotos = useUploads(visit.id).filter((u) => u.kind === 'image').length;
   const close = useCloseVisit({ job, visit, onDone, goTo: setStep });
   const problem = (keys: string[]) => keys.some((k) => !!close.local[k]);
@@ -123,7 +125,7 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
         <SparePartsStep job={job} visit={visit} onNext={() => setStep('work')} />
       </View>
       <View style={page('work')}>
-        <WorkStep c={close} earlierSummary={(job.visits ?? []).filter((v) => v.id !== visit.id && v.service_summary).at(-1)?.service_summary} stockParts={visit.inventory_usage?.length ?? 0} onNext={() => setStep('bill')} onCancelReview={() => { close.submit.reset(); close.setReviewing(true); }} />
+        <WorkStep c={close} earlierSummary={(job.visits ?? []).filter((v) => v.id !== visit.id && v.service_summary).at(-1)?.service_summary} stockParts={visit.inventory_usage?.length ?? 0} onNext={() => setStep('bill')} onCancelReview={() => { close.submit.reset(); close.setReviewing(true); }} onReschedule={() => setRescheduling(true)} />
       </View>
       <View style={page('bill')}>
         <BillStep c={close} job={job} partCount={partsCount(visit)} unpriced={typedParts(visit).filter((p) => !p.unit_price && !p.under_warranty).length} onNext={() => setStep('sign')} goToParts={() => setStep('parts')} />
@@ -132,6 +134,8 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
         <SignStep c={close} job={job} visit={visit} />
       </View>
       {close.reviewing && !details && <Review c={close} visit={visit} goTo={setStep} />}
+      {/* Moved to another day: the visit is closed, so back to the job, which shows the new time. */}
+      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning onDone={() => router.back()} />
     </>
   );
 }
