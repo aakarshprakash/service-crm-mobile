@@ -5,6 +5,8 @@ import type { Job, PunchRules, Visit, WalletBalance } from './types';
 
 export interface TechDashboard {
   counts: { open: number; in_progress: number; pending: number; part_pending?: number; cancel_requested?: number; completed: number };
+  /** Today's work in numbers. Missing on servers older than this app. */
+  activity?: { completed: number; left: number; pending: number };
   today: Job[];
   punch_status: 'in' | 'out';
   punched_at: string | null;

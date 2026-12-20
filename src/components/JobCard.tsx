@@ -125,7 +125,7 @@ export function JobActions({ job }: { job: Job }) {
   );
 }
 
-/** Memoised: a list redraws only the cards whose job changed, not all of them on every refresh. */
+/** Every card has a red outline and shadow, so a technician sees where one job ends and the next begins. Memoised: a list redraws only the cards whose job changed, not all of them on every refresh. */
 export const JobCard = memo(function JobCard({ job: j }: { job: Job }) {
   const p = j.customer_product;
   const c = j.customer;
@@ -136,7 +136,7 @@ export const JobCard = memo(function JobCard({ job: j }: { job: Job }) {
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/job/[id]', params: { id: j.id } })}
-      style={({ pressed }) => ({ backgroundColor: pressed ? colors.bg : colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 10 })}
+      style={({ pressed }) => ({ backgroundColor: pressed ? colors.bg : colors.card, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.redBorder, boxShadow: '0px 4px 14px rgba(220, 38, 38, 0.22)', padding: 14, gap: 10 })}
     >
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <View style={{ flexShrink: 1 }}>

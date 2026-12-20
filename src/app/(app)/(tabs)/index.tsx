@@ -10,6 +10,7 @@ import { punch as doPunch, punchRuleText, useTechDashboard } from '@/lib/punch';
 import { toast } from '@/components/toast';
 import { Button, Card, ErrorView, Icon, ListRow, Loading, Muted, Screen, StatTile } from '@/components/ui';
 import { JobCard } from '@/components/JobCard';
+import { TodayActivity } from '@/components/TodayActivity';
 import { colors } from '@/components/theme';
 
 interface MyAsset { id: number; asset_code: string; name: string; serial_no: string | null; current_assignment: { issued_at: string } | null }
@@ -41,6 +42,7 @@ export default function Home() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning,' : hour < 17 ? 'Good afternoon,' : 'Good evening,';
   const onDuty = d.punch_status === 'in';
+  const dueToday = d.activity ? d.activity.left + d.activity.pending : d.today.length;
 
   return (
     <Screen refreshing={q.isRefetching} onRefresh={() => { q.refetch(); assets.refetch(); }}>
@@ -92,13 +94,23 @@ export default function Home() {
       )}
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <StatTile label="To do" icon="briefcase-outline" value={d.counts.open + d.counts.in_progress} tone={colors.brand} onPress={() => router.push({ pathname: '/jobs', params: { status: 'todo' } })} />
+        <StatTile label="Open" icon="briefcase-outline" value={d.counts.open + d.counts.in_progress} tone={colors.brand} onPress={() => router.push({ pathname: '/jobs', params: { status: 'todo' } })} />
         <StatTile label="Pending" icon="time-outline" value={d.counts.pending + (d.counts.part_pending ?? 0) + (d.counts.cancel_requested ?? 0)} tone={colors.red} onPress={() => router.push({ pathname: '/jobs', params: { status: 'waiting' } })} />
         <StatTile label="Done" icon="checkmark-circle-outline" value={d.counts.completed} tone={colors.accent} onPress={() => router.push({ pathname: '/jobs', params: { status: 'done' } })} />
       </View>
 
+      {!!d.activity && <TodayActivity activity={d.activity} />}
+
       <View style={{ gap: 10 }}>
-        <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text, marginTop: 4 }}>Today’s jobs</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
+          <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>
+            Today’s jobs{dueToday > 0 && <Text style={{ color: colors.muted }}> ({dueToday})</Text>}
+          </Text>
+          <Pressable onPress={() => router.push({ pathname: '/jobs', params: { status: 'all' } })} hitSlop={12} accessibilityRole="button" accessibilityLabel="View all my jobs" style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+            <Text style={{ fontSize: 14, fontWeight: '600', color: colors.brand }}>View all</Text>
+            <Icon name="chevron-forward" size={16} color={colors.brand} />
+          </Pressable>
+        </View>
         {!d.today.length ? <Muted>No jobs for today. New ones show up here.</Muted> : d.today.map((j) => <JobCard key={j.id} job={j} />)}
       </View>
 

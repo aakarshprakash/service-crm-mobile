@@ -8,6 +8,7 @@ import { label, METHOD_LABEL, money } from '@/lib/format';
 import { openWhatsapp, shareInvoiceOnWhatsapp, shareJobInvoicesOnWhatsapp } from '@/lib/shareInvoice';
 import { issuedInvoices, type Job } from '@/lib/types';
 import { toast } from '@/components/toast';
+import { closedVisitHeader } from '@/components/HomeArrow';
 import { Button, Card, Icon, Row, Screen } from '@/components/ui';
 import { colors } from '@/components/theme';
 import type { Done } from './useCloseVisit';
@@ -63,7 +64,7 @@ export function Completed({ job, result }: { job: Job; result: Done }) {
 
   return (
     <>
-      <Stack.Screen options={{ title: job.crm_call_id, headerBackVisible: false, gestureEnabled: false }} />
+      <Stack.Screen options={{ ...closedVisitHeader, title: job.crm_call_id, gestureEnabled: false }} />
       <Screen>
         <View style={{ alignItems: 'center', gap: 10, paddingTop: 12, paddingBottom: 4 }}>
           <View style={{ width: 84, height: 84, borderRadius: 42, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center' }}>

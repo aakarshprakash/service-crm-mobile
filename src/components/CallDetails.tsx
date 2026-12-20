@@ -7,7 +7,7 @@ import type { Job } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { BarcodeScanner } from '@/components/BarcodeScanner';
 import { Detail, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
-import { Button, Card, DateField, Field, Icon, Input, Sheet } from '@/components/ui';
+import { Card, DateField, Field, Icon, Input, Sheet } from '@/components/ui';
 import { colors, radius } from '@/components/theme';
 
 export type CallForm = ReturnType<typeof initialCallForm>;
@@ -30,26 +30,49 @@ export function initialCallForm(job: Job) {
   };
 }
 
-export function callPayload(form: CallForm) {
-  return {
-    ...form,
-    model_no: form.model_no.trim() || null,
-    category_id: form.category_id || null,
-    brand_id: form.brand_id || null,
-    dealer_id: form.dealer_id || null,
-    purchase_date: form.purchase_date || null,
-    warranty_type: form.warranty_type || null,
-    warranty_expiry: form.warranty_expiry || null,
-  };
+/**
+ * Only what they changed is sent: something the office left unfinished (a unit in warranty without its purchase date)
+ * must not stop a technician who only scanned the serial number.
+ */
+export function callPayload(form: CallForm, saved: CallForm): Partial<Record<keyof CallForm, string | null>> {
+  const changed = (Object.keys(form) as (keyof CallForm)[]).filter((k) => form[k] !== saved[k] || (k === 'purchase_date' && form.warranty_type !== saved.warranty_type)); // "in warranty" goes with its date
+  return Object.fromEntries(changed.map((k) => [k, form[k].trim() || null]));
 }
 
 /** Checked on the phone first, so the technician sees it before anything is sent. The server checks the same. */
-export function checkCallForm(form: CallForm): Record<string, string> {
+export function checkCallForm(form: CallForm, saved: CallForm): Record<string, string> {
   const errors: Record<string, string> = {};
-  if (form.warranty_type === 'in_warranty' && !form.purchase_date) errors.purchase_date = 'Enter the purchase date: the unit is marked in warranty.';
+  // Asked of whoever says it is in warranty. Marked so by the office without a date, it is only a reminder.
+  const warrantyChanged = form.warranty_type !== saved.warranty_type || form.purchase_date !== saved.purchase_date;
+  if (warrantyChanged && form.warranty_type === 'in_warranty' && !form.purchase_date) errors.purchase_date = 'Enter the purchase date: the unit is marked in warranty.';
   if (form.purchase_date && !/^\d{4}-\d{2}-\d{2}$/.test(form.purchase_date)) errors.purchase_date = 'Use the format YYYY-MM-DD.';
   if (form.warranty_expiry && !/^\d{4}-\d{2}-\d{2}$/.test(form.warranty_expiry)) errors.warranty_expiry = 'Use the format YYYY-MM-DD.';
   return errors;
+}
+
+type Named = { id: number | string; name: string };
+
+/** The unit's type, and whether it is a split AC: only those have a second serial, outdoors. Shown too while the type isn't known. */
+function unitOf(job: Job, form: CallForm, categories?: Named[]) {
+  const typeName = productTypeOf(job.customer_product) ?? categories?.find((c) => String(c.id) === form.category_id)?.name ?? '';
+  const isAc = /\bac\b|a\/c|air ?con|split/i.test(`${typeName} ${job.product_category ?? ''}`);
+  return { isAc, outdoor: isAc || !typeName || !!form.outdoor_serial_no };
+}
+
+/** What is still empty about the unit, by the name on its box. Nothing here stops the job: the technician is reminded. */
+export function missingProductDetails(job: Job, form: CallForm, categories?: Named[]): string[] {
+  return (
+    [
+      ['Brand', form.brand_id || brandOf(job.customer_product)],
+      ['Product type', form.category_id || productTypeOf(job.customer_product)],
+      ['Model', form.model_no.trim()],
+      ['Serial number', form.serial_no.trim()],
+      ['Outdoor unit serial', form.outdoor_serial_no.trim() || !unitOf(job, form, categories).isAc],
+      ['Warranty', form.warranty_type],
+      ['Purchase date', form.purchase_date],
+      ['Dealer', form.dealer_id],
+    ] as const
+  ).filter(([, v]) => !v).map(([name]) => name);
 }
 
 function ModelInput({ value, onChange, brandId, error }: { value: string; onChange: (v: string) => void; brandId?: string; error?: string }) {
@@ -118,35 +141,14 @@ function DateInput({ title, value, onChange, error, required, hint, maximumDate 
  */
 export function ProductFields({ job, form, set, error, scanHint = 'Scanned.' }: { job: Job; form: CallForm; set: (k: keyof CallForm, v: string) => void; error: (field: string) => string | undefined; scanHint?: string }) {
   const { data: lookups } = useLookups();
-  const [adding, setAdding] = useState(false);
   const [scanFor, setScanFor] = useState<'serial_no' | 'outdoor_serial_no' | null>(null);
   const p = job.customer_product;
   // Locked by what's saved on the job, not what's typed: filling a gap doesn't lock it until it's saved.
   const locked = { brand: brandOf(p), type: productTypeOf(p), category: job.product_category ?? null };
   const anyLocked = Object.values(locked).some(Boolean);
-  // Usually only the model and serial number are needed. The rest opens on request, or when something in it must be filled in.
-  const [more, setMore] = useState(false);
-  const mustOpen = (form.warranty_type === 'in_warranty' && !form.purchase_date) || ['warranty_type', 'purchase_date', 'warranty_expiry', 'dealer_id'].some((k) => !!error(k));
-  const showMore = more || mustOpen;
-  // Only split units have a second serial.
-  const typeName = locked.type ?? lookups?.categories?.find((c) => String(c.id) === form.category_id)?.name ?? '';
-  const outdoor = !!form.outdoor_serial_no || /\bac\b|a\/c|air ?con|split/i.test(`${typeName} ${locked.category ?? ''}`);
+  // Every box is shown: behind a button, the warranty, dates and dealer were forgotten.
   const serials: ['serial_no' | 'outdoor_serial_no', string][] = [['serial_no', 'Serial number']];
-  if (outdoor || showMore) serials.push(['outdoor_serial_no', 'Outdoor unit serial']);
-
-  if (!p && !adding) {
-    return (
-      <Card title="Product">
-        {!!locked.category && (
-          <View style={{ marginBottom: 12 }}>
-            <Detail k="Product category" v={locked.category} />
-          </View>
-        )}
-        <Text style={{ color: colors.muted, marginBottom: 10 }}>No product on this job yet.</Text>
-        <Button title="Add product details" variant="secondary" icon="add" size="sm" onPress={() => setAdding(true)} />
-      </Card>
-    );
-  }
+  if (unitOf(job, form, lookups?.categories).outdoor) serials.push(['outdoor_serial_no', 'Outdoor unit serial']);
 
   return (
     <Card title="Product">
@@ -176,23 +178,18 @@ export function ProductFields({ job, form, set, error, scanHint = 'Scanned.' }: 
             </View>
           </Field>
         ))}
-        {!showMore && <Button title="Add warranty, dates or dealer" icon="chevron-down" variant="ghost" size="sm" onPress={() => setMore(true)} />}
-        {showMore && (
-          <>
-          <PickerField title="Warranty" value={form.warranty_type} options={WARRANTY} onChange={(v) => set('warranty_type', v)} error={error('warranty_type')} clearable />
-          <DateInput
-            title="Purchase date"
-            value={form.purchase_date}
-            onChange={(v) => { setMore(true); set('purchase_date', v); }}
-            error={error('purchase_date')}
-            maximumDate={new Date()}
-            required={form.warranty_type === 'in_warranty'}
-            hint={form.warranty_type === 'in_warranty' ? 'Needed for a unit in warranty. See the bill or warranty card.' : undefined}
-          />
-          <DateInput title="Warranty expiry" value={form.warranty_expiry} onChange={(v) => set('warranty_expiry', v)} error={error('warranty_expiry')} />
-          <PickerField title="Dealer (shop it was bought from)" value={form.dealer_id} options={lookups?.dealers} onChange={(v) => set('dealer_id', v)} error={error('dealer_id')} clearable />
-          </>
-        )}
+        <PickerField title="Warranty" value={form.warranty_type} options={WARRANTY} onChange={(v) => set('warranty_type', v)} error={error('warranty_type')} clearable />
+        <DateInput
+          title="Purchase date"
+          value={form.purchase_date}
+          onChange={(v) => set('purchase_date', v)}
+          error={error('purchase_date')}
+          maximumDate={new Date()}
+          required={form.warranty_type === 'in_warranty'}
+          hint={form.warranty_type === 'in_warranty' ? 'Needed for a unit in warranty. See the bill or warranty card.' : undefined}
+        />
+        <DateInput title="Warranty expiry" value={form.warranty_expiry} onChange={(v) => set('warranty_expiry', v)} error={error('warranty_expiry')} />
+        <PickerField title="Dealer (shop it was bought from)" value={form.dealer_id} options={lookups?.dealers} onChange={(v) => set('dealer_id', v)} error={error('dealer_id')} clearable />
       </View>
       <BarcodeScanner
         open={!!scanFor}

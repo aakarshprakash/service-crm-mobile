@@ -58,8 +58,9 @@ export function Review({ c, visit, goTo }: { c: CloseVisit; visit: Visit; goTo: 
           <Block icon="wallet-outline" title="Payment" right={money(c.due)} onPress={edit('bill')}>
             {c.earlierDue > 0 && <Row k="Includes earlier unpaid bills" v={money(c.earlierDue)} vStyle={{ color: colors.amber }} />}
             <Row k="Paid by" v={METHOD_LABEL[form.payment_method] ?? label(form.payment_method)} />
-            <Row k="Collected now" v={money(c.collected)} strong vStyle={{ color: colors.green }} />
-            {c.both && <Row k="Cash / UPI" v={`${money(c.collected - c.upiPart)} / ${money(c.upiPart)}`} />}
+            {c.both && <Row k="Cash received" v={money(c.split.cash)} />}
+            {c.both && <Row k="UPI received" v={money(c.split.upi)} />}
+            <Row k={c.both ? 'Total received' : 'Collected now'} v={money(c.collected)} strong vStyle={{ color: colors.green }} />
             {c.collected < c.due && <Row k="Stays on the customer’s account" v={money(c.due - c.collected)} vStyle={{ color: colors.amber }} />}
             {!!form.payment_reference.trim() && <Row k="Reference" v={form.payment_reference.trim()} />}
           </Block>

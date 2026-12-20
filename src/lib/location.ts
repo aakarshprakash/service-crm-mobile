@@ -3,6 +3,9 @@ import * as Location from 'expo-location';
 
 export type Position = { lat: number; lng: number; accuracy: number };
 
+/** They refused the permission: only the phone's settings can bring it back. */
+export const PERMISSION_OFF = 'Location permission is off. Allow location for Servon in your phone settings.';
+
 const toPosition = (pos: Location.LocationObject): Position => ({
   lat: +pos.coords.latitude.toFixed(7),
   lng: +pos.coords.longitude.toFixed(7),
@@ -84,7 +87,7 @@ function firstFix(timeoutMs: number): Promise<Position | null> {
 export async function getPosition(timeoutMs = 15000, opts: { maxAgeMs?: number; maxAccuracyM?: number } = {}): Promise<Position> {
   const { status } = await Location.requestForegroundPermissionsAsync();
   if (status !== 'granted') {
-    throw new Error('Location permission is off. Allow location for Servon in your phone settings.');
+    throw new Error(PERMISSION_OFF);
   }
   if (!(await Location.hasServicesEnabledAsync())) {
     throw new Error('Location (GPS) is switched off. Turn it on from the quick settings and try again.');

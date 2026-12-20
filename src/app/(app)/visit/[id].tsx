@@ -26,13 +26,17 @@ import { SignStep } from '@/components/visit/SignStep';
 import { Review } from '@/components/visit/Review';
 import { Completed } from '@/components/visit/Completed';
 import { useCloseVisit, type Done } from '@/components/visit/useCloseVisit';
-import { colors } from '@/components/theme';
+import { closedVisitHeader } from '@/components/HomeArrow';
+import { colors, radius } from '@/components/theme';
 
 export default function VisitScreen() {
   const { id, job } = useLocalSearchParams<{ id: string; job: string }>();
   // Opened for another visit while on this screen: start afresh, not on the last one's "Job completed".
   return <VisitLoader key={id} id={id} jobId={job} />;
 }
+
+/** Back to the job's page, also when the visit was opened from the home screen and the job never was. */
+const toJob = (id: number) => router.dismissTo({ pathname: '/job/[id]', params: { id } });
 
 function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
   const job = useQuery({ queryKey: ['tech-job', jobId], queryFn: () => api.get<Envelope<Job>>(`/jobs/${jobId}`).then((r) => r.data) });
@@ -45,8 +49,9 @@ function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
   if (visit.data.status !== 'in_progress') {
     return (
       <Screen>
+        <Stack.Screen options={{ ...closedVisitHeader, title: job.data.crm_call_id }} />
         <Empty icon="checkmark-circle-outline" title="This visit is already closed" message={visit.data.auto_closed ? 'It was still running at the end of the day, so it was closed automatically. Your photos and parts are kept.' : undefined} />
-        <Button title="Back to job" onPress={() => router.back()} />
+        <Button title="Back to job" onPress={() => toJob(job.data!.id)} />
       </Screen>
     );
   }
@@ -69,29 +74,33 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
     ...(close.cancelling
       ? []
       : [
-          { key: 'bill' as const, label: 'Bill', problem: problem(['charges', 'payment_method', 'amount_collected', 'upi_amount', 'payment_reference']) },
+          { key: 'bill' as const, label: 'Bill', problem: problem(['charges', 'payment_method', 'amount_collected', 'cash_amount', 'upi_amount', 'payment_reference']) },
           { key: 'sign' as const, label: 'Sign-off', problem: problem(['signature']) },
         ]),
   ];
   const page = (key: Step) => ({ flex: 1, display: step === key && !close.reviewing && !details ? 'flex' : 'none' }) as const;
 
-  // The phone's back button goes one page back; from the first page it leaves, and the visit keeps running.
+  // The arrow at the top and the phone's back button do the same: one page back, and from the first page to the job.
+  // The visit keeps running.
   const at = steps.findIndex((s) => s.key === step);
   const before = steps[at - 1]?.key;
   const { reviewing, setReviewing } = close;
   const sending = close.submit.isPending;
+  const goBack = useCallback(() => {
+    if (sending) return;
+    if (details) setDetails(false);
+    else if (reviewing) setReviewing(false);
+    else if (before) setStep(before);
+    else toJob(job.id);
+  }, [sending, details, reviewing, setReviewing, before, job.id]);
   useFocusEffect(
     useCallback(() => {
       const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (sending) return true;
-        if (details) setDetails(false);
-        else if (reviewing) setReviewing(false);
-        else if (before) setStep(before);
-        else return false;
+        goBack();
         return true;
       });
       return () => sub.remove();
-    }, [sending, details, reviewing, setReviewing, before]),
+    }, [goBack]),
   );
 
   return (
@@ -99,19 +108,29 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
       <Stack.Screen
         options={{
           title: job.customer?.name ?? job.crm_call_id,
+          headerTitleAlign: 'left',
+          headerBackVisible: false,
+          headerLeft: () => (
+            <Pressable onPress={goBack} hitSlop={14} accessibilityRole="button" accessibilityLabel="Back" style={({ pressed }) => ({ marginRight: 12, opacity: pressed ? 0.5 : 1 })}>
+              <Icon name="arrow-back" size={24} color={colors.heading} />
+            </Pressable>
+          ),
+          // Tinted and a little bigger than plain text, so technicians notice it.
           headerRight: () => (
-            <Pressable onPress={() => !sending && setDetails((d) => !d)} hitSlop={12} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, opacity: pressed ? 0.5 : 1 })}>
-              <Icon name={details ? 'close' : 'information-circle-outline'} size={20} color={colors.brand} />
-              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 14 }}>{details ? 'Close' : 'Job details'}</Text>
+            <Pressable onPress={() => !sending && setDetails((d) => !d)} hitSlop={10} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 20, backgroundColor: colors.brandSoft, opacity: pressed ? 0.6 : 1 })}>
+              <Icon name={details ? 'close' : 'information-circle-outline'} size={22} color={colors.brand} />
+              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 16 }}>{details ? 'Close' : 'Job details'}</Text>
             </Pressable>
           ),
         }}
       />
-      <View style={{ backgroundColor: colors.navy, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ color: colors.onBrand, fontWeight: '600' }}>
-          <Icon name="timer-outline" size={16} color={colors.onBrand} /> {job.crm_call_id}
-        </Text>
-        <VisitTimer start={visit.start_time} />
+      <View style={{ backgroundColor: colors.card, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8 }}>
+        <View style={{ backgroundColor: colors.navy, borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 11, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <Icon name="clipboard-outline" size={20} color={colors.onBrand} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.onBrand, fontWeight: '600', fontSize: 16 }}>{job.crm_call_id}</Text>
+          <Icon name="stopwatch-outline" size={22} color={colors.onBrand} />
+          <VisitTimer start={visit.start_time} />
+        </View>
       </View>
       {!close.reviewing && !details && <StepStrip steps={steps} current={step} onPick={setStep} />}
       {/* All stay mounted, so moving between pages never loses what's been typed in another. */}
@@ -135,7 +154,7 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
       </View>
       {close.reviewing && !details && <Review c={close} visit={visit} goTo={setStep} />}
       {/* Moved to another day: the visit is closed, so back to the job, which shows the new time. */}
-      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning onDone={() => router.back()} />
+      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning onDone={() => toJob(job.id)} />
     </>
   );
 }
@@ -155,13 +174,14 @@ function VisitTimer({ start }: { start: string }) {
 /** The job summary as the office wrote it (read-only), and the unit: locked fields shown, the rest editable. */
 function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: () => void }) {
   const c = job.customer;
-  const [form, setForm] = useState(() => initialCallForm(job));
+  const [saved, setSaved] = useState(() => initialCallForm(job));
+  const [form, setForm] = useState(saved);
   const [local, setLocal] = useState<Record<string, string>>({});
   const set = (k: keyof CallForm, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (Object.keys(local).length) setLocal({});
   };
-  const m = useApiMutation(() => api.patch(`/visits/${visit.id}`, callPayload(form)), {
+  const m = useApiMutation(() => api.patch(`/visits/${visit.id}`, callPayload(form, saved)), {
     invalidate: [['tech-job', String(job.id)]],
     toastValidation: false,
     success: 'Saved',
@@ -169,10 +189,11 @@ function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (
   });
   const e = (n: string) => local[n] ?? fieldError(m.error, n);
   const save = () => {
-    const problems = checkCallForm(form);
+    const problems = checkCallForm(form, saved);
     setLocal(problems);
     if (Object.keys(problems).length) toast.error(Object.values(problems)[0]!);
-    else m.mutate(undefined);
+    else if (JSON.stringify(form) === JSON.stringify(saved)) onDone();
+    else m.mutate(undefined, { onSuccess: () => setSaved(form) });
   };
 
   return (

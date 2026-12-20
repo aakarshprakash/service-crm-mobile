@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type Envelope } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useBillPreview } from '@/lib/billPreview';
 import { toMajor, toMinor } from '@/lib/format';
 import { fieldError, useApiMutation, useLookups } from '@/lib/hooks';
-import { tryPosition } from '@/lib/location';
-import { useUploads, waitForVisit } from '@/lib/uploads';
+import { tryPosition, type Position } from '@/lib/location';
+import { emptySplit, splitOf, splitProblem, type SplitForm } from '@/lib/splitPay';
+import { getUploads, useUploads, waitForVisit } from '@/lib/uploads';
 import { jobInvoices, type Invoice, type Job, type Payment, type Visit } from '@/lib/types';
 import { partsTotal } from './SpareParts';
 import type { Step } from './StepStrip';
@@ -46,7 +47,7 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
     payment_method: '', // always chosen: starting on cash recorded UPI payments as cash
     // Null: not touched, so it follows the amount due. Once typed in it is left alone, also when emptied.
     amount_collected: null as string | null,
-    upi_amount: '',
+    split: emptySplit, // cash + UPI: what was typed in each box
     payment_reference: '',
   });
   const [local, setLocal] = useState<Problems>({});
@@ -88,14 +89,20 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
   const dueKnown = !ask || !!preview.data;
   // A different amount to pay: what was typed as collected no longer fits.
   useEffect(() => {
-    setForm((f) => (f.amount_collected === null ? f : { ...f, amount_collected: null }));
+    // Of cash + UPI, the cash stays and the UPI follows the new amount.
+    setForm((f) => (f.amount_collected === null && f.split.upi === null ? f : { ...f, amount_collected: null, split: f.split.cash ? { ...f.split, upi: null } : f.split }));
   }, [due]);
 
   // ---- Payment ------------------------------------------------------------------
   const both = form.payment_method === 'cash_upi';
   const collects = ['cash', 'upi', 'cash_upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
-  const collected = !collects ? 0 : form.amount_collected === null ? due : toMinor(form.amount_collected);
-  const upiPart = both ? toMinor(form.upi_amount) : form.payment_method === 'upi' ? collected : 0;
+  const split = splitOf(form.split, due);
+  const collected = !collects ? 0 : both ? split.total : form.amount_collected === null ? due : toMinor(form.amount_collected);
+  const upiPart = both ? split.upi : form.payment_method === 'upi' ? collected : 0;
+  const setSplit = (next: SplitForm) => {
+    setForm((f) => ({ ...f, split: next }));
+    if (local.cash_amount || local.upi_amount) setLocal((l) => ({ ...l, cash_amount: '', upi_amount: '' }));
+  };
 
   // ---- Photos and signature --------------------------------------------------------
   const uploads = useUploads(visit.id);
@@ -104,6 +111,8 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
   const hasSignature = !!queuedSignature || !!savedSignature;
   const needsSignature = !!user?.tenant?.require_signature && form.status === 'completed';
   const [waitingUploads, setWaitingUploads] = useState(false);
+  // Kept for a second try: the same save sent again is recognised by the server, so a lost answer isn't closed twice.
+  const position = useRef<Position | null | undefined>(undefined);
 
   const submit = useApiMutation(
     async () => {
@@ -112,11 +121,19 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
         setWaitingUploads(true);
         try {
           await waitForVisit(visit.id);
+        } catch (e) {
+          // Refused by the server: they have to retry or remove it, so open the page it is on.
+          if (e instanceof ApiError && e.status === 422) {
+            setReviewing(false);
+            goTo(getUploads().some((u) => u.visitId === visit.id && u.kind === 'signature' && u.status === 'failed') ? 'sign' : 'photos');
+          }
+          throw e;
         } finally {
           setWaitingUploads(false);
         }
       }
-      const pos = await tryPosition(5000);
+      if (position.current === undefined) position.current = await tryPosition(5000);
+      const pos = position.current;
       const pays = !cancelling && due > 0;
       return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null; payments?: Payment[] }>>(`/visits/${visit.id}/complete`, {
         status: form.status,
@@ -152,17 +169,25 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
   const refused = submit.error;
   useEffect(() => {
     if (refused instanceof ApiError && refused.status === 422) {
-      setReviewing(false);
       const field = Object.keys(refused.errors)[0];
+      // Already closed (the answer to an earlier try got lost, or the day ended): load it again, which shows that.
+      if (field === 'visit') {
+        for (const key of [['visit', String(visit.id)], ['tech-job', String(job.id)], ['tech-dashboard'], ['tech-jobs'], ['my-cash']]) qc.invalidateQueries({ queryKey: key });
+        return;
+      }
+      setReviewing(false);
       if (field) goTo(PAGE_OF(field));
     }
-  }, [refused, goTo]);
+  }, [refused, goTo, qc, visit.id, job.id]);
 
   const check: Record<'work' | 'bill' | 'sign', () => Problems> = {
     work: () => {
       const p: Problems = {};
       const summary = form.service_summary.trim();
       if (form.status === 'completed' && !form.action_taken_id) p.action_taken_id = 'Select the action taken.';
+      // The server refuses this too, but only at the very end, after the bill and the signature.
+      const action = lookups?.action_taken_options?.find((a) => String(a.id) === form.action_taken_id)?.name ?? '';
+      if (form.status === 'completed' && /parts?\W*pending/i.test(action)) p.status = 'The action taken says a part is pending. Choose “Part pending” here, or pick another action.';
       if (!summary) p.service_summary = cancelling ? 'Write why this job should be cancelled.' : 'Enter a short service summary.';
       else if (cancelling && summary.length < 10) p.service_summary = 'Write a clear reason (at least 10 characters) so the office can decide.';
       if (cancelling && visit.inventory_usage?.length) p.status = 'Remove the parts taken from stock on the Spare parts page first.';
@@ -173,12 +198,15 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
       if (cancelling) return p;
       if (lines.some((l) => !l.description.trim())) p.charges = 'Give every charge a name.';
       else if (lines.some((l) => l.amount.trim() === '')) p.charges = 'Enter an amount for every charge, or remove it.';
-      if (!dueKnown) p.total = preview.error ? 'Couldn’t work out the final amount. Check your connection and try again.' : 'Working out the final amount, one moment…';
+      if (!dueKnown) p.total = preview.error instanceof ApiError && preview.error.status === 422 ? preview.error.message : preview.error ? 'Couldn’t work out the final amount. Check your connection and try again.' : 'Working out the final amount, one moment…';
       if (due > 0) {
         if (!form.payment_method) p.payment_method = 'Choose how the customer paid.';
-        else if (collects && collected <= 0) p.amount_collected = 'Enter the amount collected, or choose Credit if nothing was paid.';
+        else if (both) {
+          const wrong = splitProblem(split, due);
+          if (wrong.cash) p.cash_amount = wrong.cash;
+          if (wrong.upi) p.upi_amount = wrong.upi;
+        } else if (collects && collected <= 0) p.amount_collected = 'Enter the amount collected. If nothing was paid, tap “Not paid now” and choose Credit.';
         else if (collects && collected > due) p.amount_collected = 'That is more than the amount due.';
-        else if (both && (upiPart <= 0 || upiPart >= collected)) p.upi_amount = 'Enter the UPI part. It must be less than the amount collected.';
         if (collects && ['cheque', 'bank_transfer'].includes(form.payment_method) && !form.payment_reference.trim()) {
           p.payment_reference = form.payment_method === 'cheque' ? 'Enter the cheque number.' : 'Enter the UTR / reference.';
         }
@@ -213,7 +241,7 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
     paidBefore: ask ? preview.data?.paid ?? 0 : 0,
     discount: ask ? preview.data?.discount ?? 0 : 0,
     // payment
-    both, collects, collected, upiPart,
+    both, collects, collected, upiPart, split, setSplit,
     // sign-off
     uploads, queuedSignature, savedSignature, hasSignature, needsSignature, waitingUploads,
     // closing

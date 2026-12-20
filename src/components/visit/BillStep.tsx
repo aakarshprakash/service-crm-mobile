@@ -3,22 +3,16 @@ import { Pressable, View } from 'react-native';
 import { Text } from '@/components/Text';
 import { openPdf } from '@/lib/api';
 import { date, money, qty, toMajor } from '@/lib/format';
+import { emptySplit } from '@/lib/splitPay';
 import type { Invoice, Job } from '@/lib/types';
 import { toast } from '@/components/toast';
-import { Badge, Banner, BottomBar, Button, Card, Field, Icon, Input, Muted, PickSheet, Row, Screen, Segmented, Sheet } from '@/components/ui';
+import { Badge, BottomBar, Button, Card, Field, Icon, Input, Muted, PickSheet, Row, Screen, Segmented, Sheet } from '@/components/ui';
+import { CashUpiFields } from '@/components/CashUpiFields';
+import { PayMethods } from '@/components/PayMethods';
 import { UpiSheet } from '@/components/UpiSheet';
 import { colors, radius } from '@/components/theme';
 import { typedParts } from './SpareParts';
 import { newLine, type BillLine, type CloseVisit } from './useCloseVisit';
-
-const METHODS = [
-  { value: 'cash', label: 'Cash' },
-  { value: 'upi', label: 'UPI' },
-  { value: 'cash_upi', label: 'Cash + UPI' },
-  { value: 'cheque', label: 'Cheque' },
-  { value: 'bank_transfer', label: 'Bank' },
-  { value: 'credit', label: 'Credit' },
-];
 
 /** The bill: charges from the company's bill heads (or typed in), the spare parts, the type of bill, and the payment. */
 export function BillStep({ c, job, partCount, unpriced, onNext, goToParts }: { c: CloseVisit; job: Job; partCount: number; /** Parts still without a price. */ unpriced: number; onNext: () => void; goToParts: () => void }) {
@@ -62,7 +56,6 @@ export function BillStep({ c, job, partCount, unpriced, onNext, goToParts }: { c
             <Text style={{ fontWeight: '700', color: colors.amber }}>View</Text>
           </Pressable>
         )}
-        {c.prebill && <Banner tone="info" icon="document-text-outline" title={`The office prepared ${c.prebill.invoice_number}`} message="Its charges and parts are filled in. Change anything that turned out different: this visit’s bill takes its place." />}
 
         <Card title="Charges" right={<Text style={{ fontWeight: '800', color: colors.text }}>{money(c.charges)}</Text>} padded={false}>
           {!lines.length && <Muted style={{ paddingHorizontal: 16, paddingBottom: 12 }}>Nothing charged yet. Add a bill head such as the service charge, or leave it empty if the visit is free.</Muted>}
@@ -140,27 +133,25 @@ export function BillStep({ c, job, partCount, unpriced, onNext, goToParts }: { c
               error={e('payment_method')}
               hint={form.payment_method === 'credit' ? 'Nothing collected now. The amount stays on the customer’s account.' : ['cash', 'cash_upi', 'cheque'].includes(form.payment_method) ? 'You hand over cash and cheques at your daily cash close.' : undefined}
             >
-              <Segmented
+              <PayMethods
+                credit
                 value={form.payment_method}
-                columns={3}
                 onChange={(v) => {
-                  setForm((f) => ({ ...f, payment_method: v, payment_reference: '', upi_amount: '' }));
+                  setForm((f) => ({ ...f, payment_method: v, payment_reference: '', split: emptySplit }));
                   c.setLocal({});
                 }}
-                options={METHODS}
               />
             </Field>
             {c.collects && (
               <>
-                <Field label="Amount collected" required error={e('amount_collected') ?? e('amount')} hint={c.collected > 0 && c.collected < c.due ? `${money(c.due - c.collected)} stays on the customer’s account.` : undefined}>
-                  <Input value={form.amount_collected ?? toMajor(c.due)} selectTextOnFocus keyboardType="decimal-pad" invalid={!!e('amount_collected')} onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
-                </Field>
-                {c.both && (
-                  <Field label="Paid by UPI" required error={e('upi_amount')} hint={c.upiPart > 0 && c.upiPart < c.collected ? `The other ${money(c.collected - c.upiPart)} is cash.` : 'Must be less than the amount collected.'}>
-                    <Input value={form.upi_amount} keyboardType="decimal-pad" invalid={!!e('upi_amount')} onChangeText={(v) => set('upi_amount', v.replace(/[^\d.]/g, ''))} />
+                {c.both ? (
+                  <CashUpiFields form={form.split} due={c.due} onChange={c.setSplit} errors={{ cash: e('cash_amount') ?? e('amount_collected') ?? e('amount'), upi: e('upi_amount') }} />
+                ) : (
+                  <Field label="Amount collected" required error={e('amount_collected') ?? e('amount')} hint={c.collected > 0 && c.collected < c.due ? `${money(c.due - c.collected)} stays on the customer’s account.` : undefined}>
+                    <Input value={form.amount_collected ?? toMajor(c.due)} selectTextOnFocus keyboardType="decimal-pad" invalid={!!e('amount_collected')} onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
                   </Field>
                 )}
-                {c.upiPart > 0 && c.upiPart <= c.collected && <Button title={`Show UPI QR for ${money(c.upiPart)}`} variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
+                {c.upiPart > 0 && c.collected <= c.due && <Button title={`Show UPI QR for ${money(c.upiPart)}`} variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
                 {form.payment_method !== 'cash' && (
                   <Field
                     label={form.payment_method === 'cheque' ? 'Cheque number' : c.both || form.payment_method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'}

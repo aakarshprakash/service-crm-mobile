@@ -239,7 +239,7 @@ export function waitForVisit(visitId: number, timeoutMs = 90_000): Promise<void>
       const failed = mine.find((i) => i.status === 'failed');
       if (failed) {
         finish();
-        reject(new ApiError(422, `A ${failed.kind === 'signature' ? 'signature' : failed.kind === 'voice' ? 'voice note' : 'photo'} could not be uploaded: ${failed.error ?? 'rejected by the server'}. Retry or remove it on the Photos tab.`));
+        reject(new ApiError(422, `A ${failed.kind === 'signature' ? 'signature' : failed.kind === 'voice' ? 'voice note' : 'photo'} could not be uploaded: ${failed.error ?? 'rejected by the server'}. ${failed.kind === 'signature' ? 'Ask the customer to sign again.' : 'Tap it to try again or remove it.'}`));
       } else if (!mine.length) {
         finish();
         resolve();
