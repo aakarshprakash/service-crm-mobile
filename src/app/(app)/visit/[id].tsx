@@ -13,8 +13,7 @@ import type { Job, Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { BottomBar, Button, Card, Empty, ErrorView, Icon, Loading, Muted, Screen } from '@/components/ui';
 import { ProductFields, callPayload, checkCallForm, initialCallForm, type CallForm } from '@/components/CallDetails';
-import { ComplaintCard, EarlierPhotos, PhotoThumb, thumb } from '@/components/JobDetails';
-import { AlternateNumber } from '@/components/AlternateNumber';
+import { EarlierPhotos, PhotoThumb, thumb } from '@/components/JobDetails';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
 import { RescheduleVisit } from '@/components/RescheduleVisit';
 import { VoiceNotes } from '@/components/VoiceNotes';
@@ -58,7 +57,7 @@ function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
   return <OpenVisit job={job.data} visit={visit.data} onDone={setDone} />;
 }
 
-/** Photos → Spare parts → Work done → Bill → Sign-off → Review. The job's details, checked before starting, are one tap away. */
+/** Photos → Spare parts → Work done → Bill → Sign-off → Review. The product details, checked before starting, are one tap away. */
 function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d: Done) => void }) {
   const [step, setStep] = useState<Step>('photos');
   const [details, setDetails] = useState(false);
@@ -119,7 +118,7 @@ function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d:
           headerRight: () => (
             <Pressable onPress={() => !sending && setDetails((d) => !d)} hitSlop={10} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 20, backgroundColor: colors.brandSoft, opacity: pressed ? 0.6 : 1 })}>
               <Icon name={details ? 'close' : 'information-circle-outline'} size={22} color={colors.brand} />
-              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 16 }}>{details ? 'Close' : 'Job details'}</Text>
+              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 16 }}>{details ? 'Close' : 'Product details'}</Text>
             </Pressable>
           ),
         }}
@@ -171,9 +170,8 @@ function VisitTimer({ start }: { start: string }) {
   );
 }
 
-/** The job summary as the office wrote it (read-only), and the unit: locked fields shown, the rest editable. */
+/** The unit: locked fields shown, the rest editable. Customer and complaint are on the job screen, so the product isn't scrolled away. */
 function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: () => void }) {
-  const c = job.customer;
   const [saved, setSaved] = useState(() => initialCallForm(job));
   const [form, setForm] = useState(saved);
   const [local, setLocal] = useState<Record<string, string>>({});
@@ -199,14 +197,7 @@ function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (
   return (
     <>
     <Screen>
-      <Card>
-        <Text style={{ fontWeight: '700', color: colors.text }}>{c?.name}</Text>
-        <Muted>{c?.phone}</Muted>
-        {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
-        <AlternateNumber job={job} />
-      </Card>
       <CustomerLocationCard job={job} />
-      <ComplaintCard job={job} />
       <ProductFields job={job} form={form} set={set} error={e} scanHint="Scanned. Tap “Save details” to keep it." />
     </Screen>
     <BottomBar>
