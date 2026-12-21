@@ -1,39 +1,47 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Image, Keyboard, Linking, Pressable, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Alert, BackHandler, Image, Pressable, View } from 'react-native';
 import { Text } from '@/components/Text';
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Stack, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as ImagePicker from 'expo-image-picker';
-import { api, ApiError, openPdf, type Envelope, type Paginated } from '@/lib/api';
-import { useAuth } from '@/lib/auth';
+import { api, type Envelope } from '@/lib/api';
 import { queuePhoto } from '@/lib/photos';
-import { discardUpload, enqueueSignature, forgetCapture, rememberCapture, retryAll, retryUpload, useUploads, waitForVisit, type UploadItem } from '@/lib/uploads';
-import { fieldError, isGone, useApiMutation, useLookups, useMyParts, useNow } from '@/lib/hooks';
-import { label, METHOD_LABEL, money, qty, toMajor, toMinor } from '@/lib/format';
-import { tryPosition } from '@/lib/location';
-import { useBillPreview } from '@/lib/billPreview';
-import type { InventoryItem, Invoice, Job, Payment, Visit } from '@/lib/types';
+import { discardUpload, forgetCapture, rememberCapture, retryAll, retryUpload, useUploads, type UploadItem } from '@/lib/uploads';
+import { fieldError, isGone, useApiMutation, useLookups, useNow } from '@/lib/hooks';
+import { label } from '@/lib/format';
+import type { Job, Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
-import { Badge, Banner, BottomBar, Button, Card, Empty, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Row, Screen, Segmented, Sheet, Stepper, type IconName } from '@/components/ui';
-import { UpiSheet } from '@/components/UpiSheet';
-import { SignaturePad } from '@/components/SignaturePad';
+import { BottomBar, Button, Card, Empty, ErrorView, Icon, Loading, Muted, Screen } from '@/components/ui';
 import { ProductFields, callPayload, checkCallForm, initialCallForm, type CallForm } from '@/components/CallDetails';
 import { ComplaintCard, EarlierPhotos, PhotoThumb, thumb } from '@/components/JobDetails';
+import { AlternateNumber } from '@/components/AlternateNumber';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
+import { RescheduleVisit } from '@/components/RescheduleVisit';
 import { VoiceNotes } from '@/components/VoiceNotes';
+import { StepStrip, type Step, type StepItem } from '@/components/visit/StepStrip';
+import { partsCount, SparePartsStep, typedParts } from '@/components/visit/SpareParts';
+import { WorkStep } from '@/components/visit/WorkStep';
+import { BillStep } from '@/components/visit/BillStep';
+import { SignStep } from '@/components/visit/SignStep';
+import { Review } from '@/components/visit/Review';
+import { Completed } from '@/components/visit/Completed';
+import { useCloseVisit, type Done } from '@/components/visit/useCloseVisit';
+import { closedVisitHeader } from '@/components/HomeArrow';
 import { colors, radius } from '@/components/theme';
 
-type Tab = 'call' | 'photos' | 'parts' | 'complete';
-type VisitResult = 'completed' | 'pending' | 'part_pending' | 'cancelled';
-type Done = { invoice: Invoice | null; payment: Payment | null; status: VisitResult; method: string | null };
-
 export default function VisitScreen() {
-  const { id, job: jobId } = useLocalSearchParams<{ id: string; job: string }>();
+  const { id, job } = useLocalSearchParams<{ id: string; job: string }>();
+  // Opened for another visit while on this screen: start afresh, not on the last one's "Job completed".
+  return <VisitLoader key={id} id={id} jobId={job} />;
+}
+
+/** Back to the job's page, also when the visit was opened from the home screen and the job never was. */
+const toJob = (id: number) => router.dismissTo({ pathname: '/job/[id]', params: { id } });
+
+function VisitLoader({ id, jobId }: { id: string; jobId: string }) {
   const job = useQuery({ queryKey: ['tech-job', jobId], queryFn: () => api.get<Envelope<Job>>(`/jobs/${jobId}`).then((r) => r.data) });
   const visit = useQuery({ queryKey: ['visit', id], queryFn: () => api.get<Envelope<Visit>>(`/visits/${id}`).then((r) => r.data) });
-  const [tab, setTab] = useState<Tab>('call');
   const [done, setDone] = useState<Done | null>(null);
-  const queuedPhotos = useUploads(Number(id)).filter((u) => u.kind === 'image').length;
 
   if (job.isPending || visit.isPending) return <Loading />;
   if (!job.data || !visit.data || isGone(job.error) || isGone(visit.error)) return <ErrorView error={job.error ?? visit.error} onRetry={() => { job.refetch(); visit.refetch(); }} />;
@@ -41,48 +49,112 @@ export default function VisitScreen() {
   if (visit.data.status !== 'in_progress') {
     return (
       <Screen>
+        <Stack.Screen options={{ ...closedVisitHeader, title: job.data.crm_call_id }} />
         <Empty icon="checkmark-circle-outline" title="This visit is already closed" message={visit.data.auto_closed ? 'It was still running at the end of the day, so it was closed automatically. Your photos and parts are kept.' : undefined} />
-        <Button title="Back to job" onPress={() => router.back()} />
+        <Button title="Back to job" onPress={() => toJob(job.data!.id)} />
       </Screen>
     );
   }
+  return <OpenVisit job={job.data} visit={visit.data} onDone={setDone} />;
+}
 
-  const v = visit.data;
+/** Photos → Spare parts → Work done → Bill → Sign-off → Review. The job's details, checked before starting, are one tap away. */
+function OpenVisit({ job, visit, onDone }: { job: Job; visit: Visit; onDone: (d: Done) => void }) {
+  const [step, setStep] = useState<Step>('photos');
+  const [details, setDetails] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
+  const queuedPhotos = useUploads(visit.id).filter((u) => u.kind === 'image').length;
+  const close = useCloseVisit({ job, visit, onDone, goTo: setStep });
+  const problem = (keys: string[]) => keys.some((k) => !!close.local[k]);
+  const steps: StepItem[] = [
+    { key: 'photos', label: 'Photos', count: (visit.images?.filter((i) => i.type !== 'signature').length ?? 0) + (visit.voice_notes?.length ?? 0) + queuedPhotos },
+    { key: 'parts', label: 'Spare parts', count: partsCount(visit) },
+    { key: 'work', label: 'Work done', problem: problem(['status', 'action_taken_id', 'service_summary']) },
+    // A cancellation is only a reason for the office: nothing to bill or sign.
+    ...(close.cancelling
+      ? []
+      : [
+          { key: 'bill' as const, label: 'Bill', problem: problem(['charges', 'payment_method', 'amount_collected', 'cash_amount', 'upi_amount', 'payment_reference']) },
+          { key: 'sign' as const, label: 'Sign-off', problem: problem(['signature']) },
+        ]),
+  ];
+  const page = (key: Step) => ({ flex: 1, display: step === key && !close.reviewing && !details ? 'flex' : 'none' }) as const;
+
+  // The arrow at the top and the phone's back button do the same: one page back, and from the first page to the job.
+  // The visit keeps running.
+  const at = steps.findIndex((s) => s.key === step);
+  const before = steps[at - 1]?.key;
+  const { reviewing, setReviewing } = close;
+  const sending = close.submit.isPending;
+  const goBack = useCallback(() => {
+    if (sending) return;
+    if (details) setDetails(false);
+    else if (reviewing) setReviewing(false);
+    else if (before) setStep(before);
+    else toJob(job.id);
+  }, [sending, details, reviewing, setReviewing, before, job.id]);
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        goBack();
+        return true;
+      });
+      return () => sub.remove();
+    }, [goBack]),
+  );
 
   return (
     <>
-      <Stack.Screen options={{ title: job.data.crm_call_id }} />
-      <View style={{ backgroundColor: colors.navy, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={{ color: colors.onBrand, fontWeight: '600' }}>
-          <Icon name="timer-outline" size={16} color={colors.onBrand} /> {label(v.service_type)}
-        </Text>
-        <VisitTimer start={v.start_time} />
+      <Stack.Screen
+        options={{
+          title: job.customer?.name ?? job.crm_call_id,
+          headerTitleAlign: 'left',
+          headerBackVisible: false,
+          headerLeft: () => (
+            <Pressable onPress={goBack} hitSlop={14} accessibilityRole="button" accessibilityLabel="Back" style={({ pressed }) => ({ marginRight: 12, opacity: pressed ? 0.5 : 1 })}>
+              <Icon name="arrow-back" size={24} color={colors.heading} />
+            </Pressable>
+          ),
+          // Tinted and a little bigger than plain text, so technicians notice it.
+          headerRight: () => (
+            <Pressable onPress={() => !sending && setDetails((d) => !d)} hitSlop={10} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 12, borderRadius: 20, backgroundColor: colors.brandSoft, opacity: pressed ? 0.6 : 1 })}>
+              <Icon name={details ? 'close' : 'information-circle-outline'} size={22} color={colors.brand} />
+              <Text style={{ color: colors.brand, fontWeight: '700', fontSize: 16 }}>{details ? 'Close' : 'Job details'}</Text>
+            </Pressable>
+          ),
+        }}
+      />
+      <View style={{ backgroundColor: colors.card, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8 }}>
+        <View style={{ backgroundColor: colors.navy, borderRadius: radius.md, paddingHorizontal: 16, paddingVertical: 11, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <Icon name="clipboard-outline" size={20} color={colors.onBrand} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.onBrand, fontWeight: '600', fontSize: 16 }}>{job.crm_call_id}</Text>
+          <Icon name="stopwatch-outline" size={22} color={colors.onBrand} />
+          <VisitTimer start={visit.start_time} />
+        </View>
       </View>
-      <View style={{ paddingHorizontal: 16, paddingTop: 12, backgroundColor: colors.bg }}>
-        <Segmented
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: 'call', label: 'Call' },
-            { value: 'photos', label: 'Photos', count: (v.images?.filter((i) => i.type !== 'signature').length ?? 0) + (v.voice_notes?.length ?? 0) + queuedPhotos || undefined },
-            { value: 'parts', label: 'Parts', count: v.inventory_usage?.length || undefined },
-            { value: 'complete', label: 'Complete' },
-          ]}
-        />
+      {!close.reviewing && !details && <StepStrip steps={steps} current={step} onPick={setStep} />}
+      {/* All stay mounted, so moving between pages never loses what's been typed in another. */}
+      <View style={{ flex: 1, display: details ? 'flex' : 'none' }}>
+        <DetailsPage job={job} visit={visit} onDone={() => setDetails(false)} />
       </View>
-      {/* All stay mounted, so moving between steps never loses what's been typed in another. */}
-      <View style={{ flex: 1, display: tab === 'call' ? 'flex' : 'none' }}>
-        <CallTab job={job.data} visit={v} onNext={() => setTab('photos')} />
+      <View style={page('photos')}>
+        <PhotosTab job={job} visit={visit} onNext={() => setStep('parts')} />
       </View>
-      <View style={{ flex: 1, display: tab === 'photos' ? 'flex' : 'none' }}>
-        <PhotosTab job={job.data} visit={v} onNext={() => setTab('parts')} />
+      <View style={page('parts')}>
+        <SparePartsStep job={job} visit={visit} onNext={() => setStep('work')} />
       </View>
-      <View style={{ flex: 1, display: tab === 'parts' ? 'flex' : 'none' }}>
-        <PartsTab visit={v} onNext={() => setTab('complete')} />
+      <View style={page('work')}>
+        <WorkStep c={close} earlierSummary={(job.visits ?? []).filter((v) => v.id !== visit.id && v.service_summary).at(-1)?.service_summary} stockParts={visit.inventory_usage?.length ?? 0} onNext={() => setStep('bill')} onCancelReview={() => { close.submit.reset(); close.setReviewing(true); }} onReschedule={() => setRescheduling(true)} />
       </View>
-      <View style={{ flex: 1, display: tab === 'complete' ? 'flex' : 'none' }}>
-        <CompleteTab job={job.data} visit={v} onDone={setDone} goTo={setTab} />
+      <View style={page('bill')}>
+        <BillStep c={close} job={job} partCount={partsCount(visit)} unpriced={typedParts(visit).filter((p) => !p.unit_price && !p.under_warranty).length} onNext={() => setStep('sign')} goToParts={() => setStep('parts')} />
       </View>
+      <View style={page('sign')}>
+        <SignStep c={close} job={job} visit={visit} />
+      </View>
+      {close.reviewing && !details && <Review c={close} visit={visit} goTo={setStep} />}
+      {/* Moved to another day: the visit is closed, so back to the job, which shows the new time. */}
+      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning onDone={() => toJob(job.id)} />
     </>
   );
 }
@@ -100,41 +172,47 @@ function VisitTimer({ start }: { start: string }) {
 }
 
 /** The job summary as the office wrote it (read-only), and the unit: locked fields shown, the rest editable. */
-function CallTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () => void }) {
+function DetailsPage({ job, visit, onDone }: { job: Job; visit: Visit; onDone: () => void }) {
   const c = job.customer;
-  const [form, setForm] = useState(() => initialCallForm(job));
+  const [saved, setSaved] = useState(() => initialCallForm(job));
+  const [form, setForm] = useState(saved);
   const [local, setLocal] = useState<Record<string, string>>({});
   const set = (k: keyof CallForm, v: string) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (Object.keys(local).length) setLocal({});
   };
-  const m = useApiMutation(() => api.patch(`/visits/${visit.id}`, callPayload(form)), {
+  const m = useApiMutation(() => api.patch(`/visits/${visit.id}`, callPayload(form, saved)), {
     invalidate: [['tech-job', String(job.id)]],
     toastValidation: false,
     success: 'Saved',
-    onSuccess: onNext,
+    onSuccess: onDone,
   });
   const e = (n: string) => local[n] ?? fieldError(m.error, n);
   const save = () => {
-    const problems = checkCallForm(form);
+    const problems = checkCallForm(form, saved);
     setLocal(problems);
     if (Object.keys(problems).length) toast.error(Object.values(problems)[0]!);
-    else m.mutate(undefined);
+    else if (JSON.stringify(form) === JSON.stringify(saved)) onDone();
+    else m.mutate(undefined, { onSuccess: () => setSaved(form) });
   };
 
   return (
+    <>
     <Screen>
-      <FlowSteps current="service" />
       <Card>
         <Text style={{ fontWeight: '700', color: colors.text }}>{c?.name}</Text>
         <Muted>{c?.phone}</Muted>
         {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
+        <AlternateNumber job={job} />
       </Card>
       <CustomerLocationCard job={job} />
-      <ComplaintCard job={job} title="Job summary" note="Write what you found and did in the service summary when you complete the visit." />
-      <ProductFields job={job} form={form} set={set} error={e} scanHint="Scanned. Tap “Save & continue” to keep it." />
-      <Button title="Save & continue" icon="arrow-forward" loading={m.isPending} onPress={save} />
+      <ComplaintCard job={job} />
+      <ProductFields job={job} form={form} set={set} error={e} scanHint="Scanned. Tap “Save details” to keep it." />
     </Screen>
+    <BottomBar>
+      <Button title="Save details" size="lg" icon="checkmark" style={{ flex: 1 }} loading={m.isPending} onPress={save} />
+    </BottomBar>
+    </>
   );
 }
 
@@ -203,6 +281,7 @@ function PhotosTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () 
     ]);
 
   return (
+    <>
     <Screen refreshing={false} onRefresh={() => { retryAll(); lookupsQuery.refetch(); qc.invalidateQueries({ queryKey: ['visit', String(visit.id)] }); }}>
       {/* A return visit: what was photographed last time stays here to compare with. */}
       <EarlierPhotos job={job} exceptVisitId={visit.id} />
@@ -231,8 +310,11 @@ function PhotosTab({ job, visit, onNext }: { job: Job; visit: Visit; onNext: () 
         );
       })}
       <Muted style={{ textAlign: 'center' }}>Photos upload in the background and are kept on the phone until they reach the office, even without signal. Tap a photo to see it, long-press to delete it.</Muted>
-      <Button title="Next: Parts" icon="arrow-forward" onPress={onNext} />
     </Screen>
+    <BottomBar>
+      <Button title="Next: Spare parts" size="lg" icon="arrow-forward" style={{ flex: 1 }} onPress={onNext} />
+    </BottomBar>
+    </>
   );
 }
 
@@ -267,684 +349,5 @@ function PendingThumb({ item }: { item: UploadItem }) {
         </View>
       )}
     </Pressable>
-  );
-}
-
-function PartsTab({ visit, onNext }: { visit: Visit; onNext: () => void }) {
-  const qc = useQueryClient();
-  const [search, setSearch] = useState('');
-  const [debounced, setDebounced] = useState('');
-  // From the technician's own parts, or a search of the branch's stock.
-  const [picked, setPicked] = useState<{ item: Pick<InventoryItem, 'id' | 'code' | 'name' | 'type' | 'unit_of_measure' | 'unit_price'>; source: 'technician' | 'branch'; available: number } | null>(null);
-  const [quantity, setQuantity] = useState('1');
-  const [price, setPrice] = useState('');
-  const mine = useMyParts();
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(search.trim()), 300);
-    return () => clearTimeout(t);
-  }, [search]);
-  const items = useQuery({
-    queryKey: ['spare-search', debounced],
-    queryFn: () => api.get<Paginated<InventoryItem>>('/inventory/items', { search: debounced, active: 1, per_page: 10 }),
-    enabled: debounced.length >= 2,
-  });
-  const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['visit', String(visit.id)] });
-    qc.invalidateQueries({ queryKey: ['my-parts'] });
-  };
-  const unitPrice = toMinor(price) || picked?.item.unit_price || 0;
-  const add = useApiMutation(() => api.post(`/visits/${visit.id}/spares`, { item_id: picked!.item.id, quantity: Number(quantity), source: picked!.source, unit_price: unitPrice }), {
-    toastValidation: true,
-    onSuccess: () => {
-      setPicked(null);
-      setSearch('');
-      setQuantity('1');
-      setPrice('');
-      refresh();
-    },
-  });
-  const remove = useApiMutation((usageId: number) => api.delete(`/visits/${visit.id}/spares/${usageId}`), { onSuccess: refresh });
-  const total = (visit.inventory_usage ?? []).reduce((a, u) => a + u.total_price, 0);
-
-  return (
-    <Screen>
-      <Card title="Used on this visit" right={<Text style={{ fontWeight: '700', color: colors.text }}>{money(total)}</Text>} padded={false}>
-        {!visit.inventory_usage?.length ? (
-          <Muted style={{ padding: 16 }}>No parts added yet.</Muted>
-        ) : (
-          visit.inventory_usage.map((u, i) => (
-            <View key={u.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{u.item?.name}</Text>
-                <Muted>
-                  {u.item?.code} · {qty(u.quantity)} {u.item?.unit_of_measure} × {money(u.unit_price)}
-                  {u.from_technician_stock ? ' · your parts' : ''}
-                </Muted>
-              </View>
-              <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total_price)}</Text>
-              <Pressable onPress={() => remove.mutate(u.id)} hitSlop={10} accessibilityLabel="Remove part">
-                <Icon name="trash-outline" color={colors.red} size={18} />
-              </Pressable>
-            </View>
-          ))
-        )}
-      </Card>
-
-      {!!mine.data?.stock.length && (
-        <Card title="Your parts" padded={false}>
-          {mine.data.stock.map((p, i) => (
-            <Pressable key={p.id} onPress={() => { setSearch(''); setPicked({ item: p.item!, source: 'technician', available: p.quantity }); setQuantity('1'); setPrice(toMajor(p.item?.unit_price)); }} style={({ pressed }) => ({ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, backgroundColor: pressed ? colors.bg : 'transparent' })}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{p.item?.name}</Text>
-                <Muted>{p.item?.code} · {money(p.item?.unit_price)}</Muted>
-              </View>
-              <Text style={{ fontWeight: '700', color: colors.brand }}>{qty(p.quantity)} {p.item?.unit_of_measure}</Text>
-            </Pressable>
-          ))}
-        </Card>
-      )}
-
-      <Field label="Search for a part">
-        <Input value={search} onChangeText={(v) => { setSearch(v); setPicked(null); }} placeholder="Search by code or name" />
-      </Field>
-      {picked ? (
-        <Card>
-          <Text style={{ fontWeight: '700', color: colors.text }}>{picked.item.name}</Text>
-          <Muted>
-            {picked.item.code} ·{' '}
-            {picked.item.type === 'common' ? 'No stock needed — always available' : `${qty(picked.available)} ${picked.item.unit_of_measure} ${picked.source === 'technician' ? 'with you' : 'at your branch'}`}
-          </Muted>
-          <View style={{ gap: 10, marginTop: 12 }}>
-            <Field label={`Price (${picked.item.unit_of_measure})`} error={fieldError(add.error, 'unit_price')}>
-              <Input value={price} onChangeText={(v) => setPrice(v.replace(/[^\d.]/g, ''))} keyboardType="decimal-pad" />
-            </Field>
-            <Field label={`Quantity (${picked.item.unit_of_measure})`} error={fieldError(add.error, 'quantity')}>
-              <Stepper
-                value={quantity}
-                onChange={setQuantity}
-                step={picked.item.unit_of_measure === 'nos' ? 1 : 0.5}
-                decimals={picked.item.unit_of_measure === 'nos' ? 0 : 3}
-                max={picked.item.type === 'common' ? 100000 : Math.max(picked.available, picked.item.unit_of_measure === 'nos' ? 1 : 0.5)}
-              />
-            </Field>
-            <Button title={`Add ${quantity || 0} ${picked.item.unit_of_measure}`} icon="add" loading={add.isPending} disabled={!Number(quantity)} onPress={() => add.mutate(undefined)} />
-          </View>
-        </Card>
-      ) : (
-        debounced.length >= 2 && (
-          <Card padded={false}>
-            {items.isPending ? (
-              <Loading />
-            ) : !items.data?.data.length ? (
-              <Muted style={{ padding: 16 }}>No parts match “{debounced}”.</Muted>
-            ) : (
-              items.data.data.map((it, i) => {
-                const stock = Number(it.stock_total ?? 0);
-                const isCommon = it.type === 'common';
-                const available = isCommon || stock > 0;
-                return (
-                  <Pressable
-                    key={it.id}
-                    disabled={!available}
-                    onPress={() => { Keyboard.dismiss(); setPicked({ item: it, source: 'branch', available: stock }); setPrice(toMajor(it.unit_price)); }}
-                    style={{ padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, opacity: available ? 1 : 0.5, flexDirection: 'row', justifyContent: 'space-between', gap: 10 }}
-                  >
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontWeight: '600', color: colors.text }}>{it.name}</Text>
-                      <Muted>
-                        {it.code} · {money(it.unit_price)}
-                      </Muted>
-                    </View>
-                    <Text style={{ color: isCommon ? colors.brand : stock > 0 ? colors.muted : colors.red, fontSize: 13 }}>{isCommon ? 'Always available' : stock > 0 ? `${qty(stock)} ${it.unit_of_measure}` : 'Out of stock'}</Text>
-                  </Pressable>
-                );
-              })
-            )}
-          </Card>
-        )
-      )}
-      <Button title="Next: Complete" icon="arrow-forward" onPress={onNext} />
-    </Screen>
-  );
-}
-
-const RESULT_LABEL: Record<VisitResult, string> = { completed: 'Completed', pending: 'Pending', part_pending: 'Part pending', cancelled: 'Cancel job' };
-
-/**
- * Closing the visit in two steps: fill in the result, charges, payment and signature, then
- * "Review & complete" shows it all on one screen before the invoice is made.
- */
-function CompleteTab({ job, visit, onDone, goTo }: { job: Job; visit: Visit; onDone: (r: Done) => void; goTo: (t: Tab) => void }) {
-  const qc = useQueryClient();
-  const { data: lookups } = useLookups();
-  const usageTotal = (visit.inventory_usage ?? []).reduce((a, u) => a + u.total_price, 0);
-  const previousBalance = job.invoice?.balance_amount ?? 0;
-  const [form, setForm] = useState({
-    status: 'completed' as VisitResult,
-    action_taken_id: '',
-    service_summary: visit.service_summary ?? '',
-    customer_satisfaction_code: job.customer_satisfaction_code ?? '',
-    labour_charge: '',
-    spare_charge: toMajor(usageTotal),
-    payment_method: 'cash',
-    amount_collected: '',
-    payment_reference: '',
-  });
-  const [reviewing, setReviewing] = useState(false);
-  const [local, setLocal] = useState<Record<string, string>>({});
-  const billing = lookups?.billing;
-  const [isGst, setIsGst] = useState<boolean | null>(null);
-  const gstBill = isGst ?? billing?.job_bills !== 'non_gst';
-  // Chosen when the bill is first made. After that it may already be with the customer, so accounts change it.
-  const chooseBillType = !!billing?.gst_registered && !job.invoice;
-  // GST inclusive / exclusive: chosen with a new bill (starting from Settings → GST); an existing bill keeps its own.
-  // Servers from before job GST styles don't send job_prices, and their job bills always include GST.
-  const styleKnown = billing?.job_prices !== undefined;
-  const [inclusiveChoice, setInclusiveChoice] = useState<boolean | null>(null);
-  const inclusive = job.invoice ? job.invoice.prices_include_gst !== false : inclusiveChoice ?? billing?.job_prices !== 'before_gst';
-  const billIsGst = job.invoice ? !!job.invoice.is_gst : chooseBillType && gstBill;
-  const cancelling = form.status === 'cancelled';
-  const partsOnVisit = visit.inventory_usage?.length ?? 0;
-  // Parts added or removed on the Parts step update the charge; this form stays open between steps.
-  useEffect(() => {
-    setForm((f) => ({ ...f, spare_charge: toMajor(usageTotal), amount_collected: '' }));
-  }, [usageTotal]);
-  const [pickAction, setPickAction] = useState(false);
-  const [showQr, setShowQr] = useState(false);
-  const [signing, setSigning] = useState(false);
-  const { user } = useAuth();
-  const signatureRequired = !!user?.tenant?.require_signature;
-  const uploads = useUploads(visit.id);
-  const queuedSignature = uploads.find((u) => u.kind === 'signature');
-  const savedSignature = visit.images?.find((i) => i.type === 'signature');
-  const hasSignature = !!queuedSignature || !!savedSignature;
-  const queuedPhotos = uploads.filter((u) => u.kind === 'image');
-  const savedPhotos = visit.images?.filter((i) => i.type !== 'signature') ?? [];
-  const [waitingUploads, setWaitingUploads] = useState(false);
-  const total = cancelling ? 0 : toMinor(form.labour_charge) + toMinor(form.spare_charge);
-  // GST on top: the server works out the exact total, so the amount collected matches the invoice to the paisa.
-  const onTop = styleKnown && billIsGst && !inclusive && !cancelling && total > 0;
-  const preview = useBillPreview(
-    visit.id,
-    { labour_charge: toMinor(form.labour_charge), spare_charge: toMinor(form.spare_charge), is_gst: chooseBillType ? gstBill : null, prices_include_gst: chooseBillType && styleKnown ? inclusive : null },
-    onTop,
-  );
-  const addedGst = onTop ? preview.data?.visit_tax ?? 0 : 0;
-  const due = cancelling ? 0 : onTop && preview.data ? preview.data.due : total + previousBalance;
-  const collects = ['cash', 'upi', 'cheque', 'bank_transfer'].includes(form.payment_method);
-  const collected = form.amount_collected === '' ? due : toMinor(form.amount_collected);
-  const set = (k: keyof typeof form, v: string) => {
-    setForm((f) => ({ ...f, [k]: v }));
-    if (local[k]) setLocal((l) => ({ ...l, [k]: '' }));
-  };
-
-  const m = useApiMutation(
-    async () => {
-      // Photos and the signature must reach the server before the visit closes.
-      if (uploads.length) {
-        setWaitingUploads(true);
-        try {
-          await waitForVisit(visit.id);
-        } finally {
-          setWaitingUploads(false);
-        }
-      }
-      const pos = await tryPosition(5000);
-      return api.post<Envelope<{ invoice: Invoice | null; payment: Payment | null }>>(`/visits/${visit.id}/complete`, {
-        status: form.status,
-        action_taken_id: !cancelling && form.action_taken_id ? Number(form.action_taken_id) : null,
-        service_summary: form.service_summary,
-        customer_satisfaction_code: cancelling ? null : form.customer_satisfaction_code.trim() || null,
-        labour_charge: total === 0 ? 0 : toMinor(form.labour_charge),
-        spare_charge: total === 0 ? 0 : toMinor(form.spare_charge),
-        payment_method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null,
-        amount_collected: !cancelling && collects ? collected : 0,
-        payment_reference: cancelling ? null : form.payment_reference || null,
-        is_gst: !cancelling && chooseBillType ? gstBill : null,
-        prices_include_gst: !cancelling && chooseBillType && styleKnown && gstBill ? inclusive : null,
-        ...(pos ?? {}),
-      });
-    },
-    {
-      toastValidation: true,
-      onSuccess: (r) => {
-        qc.invalidateQueries({ queryKey: ['visit', String(visit.id)] });
-        qc.invalidateQueries({ queryKey: ['tech-job', String(job.id)] });
-        qc.invalidateQueries({ queryKey: ['tech-dashboard'] });
-        qc.invalidateQueries({ queryKey: ['tech-jobs'] });
-        qc.invalidateQueries({ queryKey: ['my-cash'] });
-        qc.invalidateQueries({ queryKey: ['my-parts'] });
-        onDone({ invoice: r.data.invoice, payment: r.data.payment, status: form.status, method: !cancelling && (total > 0 || collected > 0) ? form.payment_method : null });
-      },
-    },
-  );
-  // A refusal from the server is about something on the form: go back to it, with the field marked.
-  useEffect(() => {
-    if (m.error instanceof ApiError && m.error.status === 422) setReviewing(false);
-  }, [m.error]);
-  const e = (n: string) => local[n] || fieldError(m.error, n);
-  const actionName = lookups?.action_taken_options.find((a) => String(a.id) === form.action_taken_id)?.name;
-  const methods = [
-    { value: 'cash', label: 'Cash' },
-    { value: 'upi', label: 'UPI' },
-    { value: 'cheque', label: 'Cheque' },
-    { value: 'bank_transfer', label: 'Bank' },
-    { value: 'credit', label: 'Credit' },
-  ];
-
-  /** The same rules the server applies, checked before the review so it shows only a form that will go through. */
-  const review = () => {
-    if (onTop && !preview.data) {
-      toast.error(preview.error ? 'Couldn’t work out the GST. Check your connection and try again.' : 'Working out the GST, one moment…');
-      if (preview.error) void preview.refetch();
-      return;
-    }
-    const problems: Record<string, string> = {};
-    const summary = form.service_summary.trim();
-    if (form.status === 'completed' && !form.action_taken_id) problems.action_taken_id = 'Select the action taken.';
-    if (!summary) problems.service_summary = cancelling ? 'Write why this job should be cancelled.' : 'Enter a short service summary.';
-    else if (cancelling && summary.length < 10) problems.service_summary = 'Write a clear reason (at least 10 characters) so the office can decide.';
-    if (cancelling && partsOnVisit > 0) problems.status = 'Remove the parts on the Parts tab first, so they go back to stock.';
-    if (form.status === 'completed' && signatureRequired && !hasSignature) problems.signature = 'Take the customer’s signature before completing the visit.';
-    if (due > 0 && collects && collected > 0 && ['cheque', 'bank_transfer'].includes(form.payment_method) && !form.payment_reference.trim()) {
-      problems.payment_reference = form.payment_method === 'cheque' ? 'Enter the cheque number.' : 'Enter the UTR / reference.';
-    }
-    setLocal(problems);
-    if (Object.keys(problems).length) {
-      toast.error(Object.values(problems)[0]!);
-      if (problems.signature) setSigning(true);
-      return;
-    }
-    Keyboard.dismiss();
-    m.reset();
-    setReviewing(true);
-  };
-
-  const submitTitle = waitingUploads
-    ? 'Finishing uploads…'
-    : form.status === 'completed'
-      ? total > 0 || previousBalance > 0 ? 'Generate invoice' : 'Complete visit'
-      : form.status === 'pending' ? 'Save as pending' : form.status === 'part_pending' ? 'Save as part pending' : 'Send cancellation for approval';
-
-  if (reviewing) {
-    return (
-      <>
-        <Screen key="review">
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontSize: 22, fontWeight: '800', color: colors.heading }}>{cancelling ? 'Review cancellation' : 'Review & Complete'}</Text>
-            <Muted>{form.status === 'completed' ? 'Please review the details before generating the invoice.' : 'Please review before saving. The visit can’t be edited afterwards.'}</Muted>
-          </View>
-
-          <ReviewCard icon="construct-outline" title="Service details" onEdit={() => setReviewing(false)}>
-            <Row k="Visit result" v={RESULT_LABEL[form.status]} strong />
-            {!cancelling && <Row k="Action taken" v={actionName ?? '—'} />}
-            <View style={{ gap: 2, paddingVertical: 6 }}>
-              <Text style={{ color: colors.muted, fontSize: 14 }}>{cancelling ? 'Reason' : 'Service summary'}</Text>
-              <Text style={{ color: colors.text, fontSize: 14 }}>{form.service_summary.trim()}</Text>
-            </View>
-            {!cancelling && !!form.customer_satisfaction_code.trim() && <Row k="Satisfaction code" v={form.customer_satisfaction_code.trim()} />}
-            {!cancelling && (
-              <>
-                <Row k="Labour charge" v={money(toMinor(form.labour_charge))} />
-                <Row k="Spare charge" v={money(toMinor(form.spare_charge))} />
-              </>
-            )}
-          </ReviewCard>
-
-          <ReviewCard icon="cube-outline" title={`Parts used (${partsOnVisit})`} right={<Text style={{ fontWeight: '700', color: colors.text }}>{money(usageTotal)}</Text>} onPress={() => goTo('parts')} />
-
-          <ReviewCard icon="camera-outline" title={`Photos (${savedPhotos.length + queuedPhotos.length})`} onPress={() => goTo('photos')}>
-            {savedPhotos.length + queuedPhotos.length > 0 ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {[...savedPhotos.map((p) => p.url), ...queuedPhotos.map((u) => u.uri)].slice(0, 3).map((uri) => (
-                  <Image key={uri} source={{ uri }} style={{ flex: 1, height: 64, borderRadius: 8, backgroundColor: colors.border }} />
-                ))}
-              </View>
-            ) : (
-              <Muted>No photos on this visit.</Muted>
-            )}
-          </ReviewCard>
-
-          {!cancelling && (
-            <ReviewCard icon="wallet-outline" title="Payment" right={<Text style={{ fontWeight: '800', color: colors.text, fontSize: 16 }}>{money(due)}</Text>}>
-              {previousBalance > 0 && <Row k="Includes earlier balance" v={money(previousBalance)} vStyle={{ color: colors.amber }} />}
-              {due > 0 ? (
-                <>
-                  <Row k="Mode" v={METHOD_LABEL[form.payment_method] ?? label(form.payment_method)} />
-                  <Row k="Collected now"v={money(collects ? collected : 0)} vStyle={{ color: colors.green, fontWeight: '700' }} />
-                  {collects && collected < due && <Row k="Left on the customer’s account" v={money(due - collected)} vStyle={{ color: colors.amber }} />}
-                  {!!form.payment_reference && <Row k="Reference" v={form.payment_reference} />}
-                </>
-              ) : (
-                <Muted>Nothing to collect.</Muted>
-              )}
-              {onTop && <Row k="Includes GST added on top" v={money(addedGst)} />}
-              {(chooseBillType || job.invoice) && total > 0 && <Row k="Bill" v={billIsGst ? (styleKnown && !inclusive ? 'GST bill · GST on top' : 'GST bill') : 'Non-GST bill'} />}
-            </ReviewCard>
-          )}
-
-          {!cancelling && (
-            <ReviewCard
-              icon="create-outline"
-              title="Customer signature"
-              right={<Text style={{ fontWeight: '700', color: hasSignature ? colors.green : signatureRequired && form.status === 'completed' ? colors.red : colors.muted }}>{hasSignature ? 'Added' : 'Not taken'}</Text>}
-              onPress={() => setSigning(true)}
-            />
-          )}
-
-          {uploads.length > 0 && (
-            <Muted style={{ textAlign: 'center' }}>
-              {uploads.some((u) => u.status === 'failed')
-                ? 'An upload was refused by the server. Open the Photos tab to retry or remove it.'
-                : `${uploads.length} upload${uploads.length > 1 ? 's' : ''} still going. ${form.status === 'completed' ? 'The invoice is made' : 'It’s saved'} as soon as ${uploads.length > 1 ? 'they finish' : 'it finishes'}.`}
-            </Muted>
-          )}
-        </Screen>
-        <BottomBar>
-          <Button title="Edit" variant="secondary" icon="create-outline" style={{ flex: 1 }} disabled={m.isPending} onPress={() => setReviewing(false)} />
-          <Button
-            title={submitTitle}
-            size="lg"
-            variant={cancelling ? 'danger' : 'primary'}
-            icon={form.status === 'completed' ? 'document-text-outline' : 'checkmark-circle'}
-            loading={m.isPending}
-            style={{ flex: 2.2 }}
-            onPress={() => m.mutate(undefined)}
-          />
-        </BottomBar>
-        <SignaturePad
-          open={signing}
-          defaultName={job.customer?.name}
-          onClose={() => setSigning(false)}
-          onSave={(png, name) => {
-            enqueueSignature(visit.id, png, name);
-            setSigning(false);
-            toast.success('Signature saved');
-          }}
-        />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <Screen key="form">
-        <FlowSteps current="complete" />
-        <Field label="Visit result" required error={e('status')}>
-          <Segmented columns={2} value={form.status} onChange={(v) => set('status', v)} options={(['completed', 'pending', 'part_pending', 'cancelled'] as const).map((value) => ({ value, label: RESULT_LABEL[value] }))} />
-        </Field>
-        {cancelling && (
-          <Banner tone="danger" icon="hourglass-outline" title="The office must approve this" message="The job stays open until they decide. Nothing is billed on this visit.">
-            {partsOnVisit > 0 && <Text style={{ color: colors.red, fontWeight: '700' }}>Remove the {partsOnVisit > 1 ? `${partsOnVisit} parts` : 'part'} on the Parts tab first, so {partsOnVisit > 1 ? 'they go' : 'it goes'} back to stock.</Text>}
-          </Banner>
-        )}
-        {(form.status === 'pending' || form.status === 'part_pending') && (
-          <Banner tone="info" icon="information-circle-outline" title="The job stays with you" message="To go back for the next visit, ask the office to approve it from the job screen." />
-        )}
-        {!cancelling && (
-          <Field label="Action taken" required={form.status === 'completed'} error={e('action_taken_id')}>
-            <Pressable onPress={() => setPickAction(true)} style={{ borderWidth: 1, borderColor: e('action_taken_id') ? colors.red : colors.inputBorder, borderRadius: 10, minHeight: 46, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: colors.card }}>
-              <Text style={{ color: actionName ? colors.text : colors.faint, fontSize: 16 }}>{actionName ?? 'Select what you did…'}</Text>
-            </Pressable>
-          </Field>
-        )}
-        <Field label={cancelling ? 'Reason for cancelling' : 'Service summary'} required error={e('service_summary')} hint={cancelling ? 'At least 10 characters, so the office can decide.' : form.status === 'part_pending' ? 'Write which part is needed, so the office can order it.' : undefined}>
-          <Input
-            multiline
-            value={form.service_summary}
-            invalid={!!e('service_summary')}
-            onChangeText={(v) => set('service_summary', v)}
-            placeholder={cancelling ? 'Why should this job be cancelled?' : 'What was checked / done, parts pending, advice given…'}
-          />
-        </Field>
-        {!cancelling && (
-          <>
-            <Field label="Customer Satisfaction Code" error={e('customer_satisfaction_code')} hint="Ask the customer for this code.">
-              <Input value={form.customer_satisfaction_code} autoCapitalize="characters" autoCorrect={false} maxLength={50} onChangeText={(v) => set('customer_satisfaction_code', v)} />
-            </Field>
-            <View style={{ flexDirection: 'row', gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Field label="Labour charge" error={e('labour_charge')}>
-                  <Input value={form.labour_charge} keyboardType="decimal-pad" placeholder="0" onChangeText={(v) => setForm((f) => ({ ...f, labour_charge: v.replace(/[^\d.]/g, ''), amount_collected: '' }))} />
-                </Field>
-              </View>
-              <View style={{ flex: 1 }}>
-                <Field label="Spare charge" error={e('spare_charge')} hint={usageTotal ? `Parts: ${money(usageTotal)}` : undefined}>
-                  <Input value={form.spare_charge} keyboardType="decimal-pad" placeholder="0" onChangeText={(v) => setForm((f) => ({ ...f, spare_charge: v.replace(/[^\d.]/g, ''), amount_collected: '' }))} />
-                </Field>
-              </View>
-            </View>
-            {chooseBillType && total > 0 && (
-              <Field
-                label="Bill type"
-                error={e('is_gst') ?? e('prices_include_gst')}
-                hint={!gstBill ? 'A plain invoice with no tax shown.' : inclusive ? 'Prices include GST, so the customer pays the same. The invoice shows the tax split.' : 'GST is added on top of the charges. The customer pays the amount due below.'}
-              >
-                <Segmented value={gstBill ? 'gst' : 'non_gst'} onChange={(v) => setIsGst(v === 'gst')} options={[{ value: 'gst', label: 'GST bill' }, { value: 'non_gst', label: 'Non-GST bill' }]} />
-                {gstBill && styleKnown && (
-                  <Segmented
-                    value={inclusive ? 'include' : 'on_top'}
-                    onChange={(v) => {
-                      setInclusiveChoice(v === 'include');
-                      setForm((f) => ({ ...f, amount_collected: '' }));
-                    }}
-                    options={[{ value: 'include', label: 'GST inclusive' }, { value: 'on_top', label: 'GST on top' }]}
-                  />
-                )}
-              </Field>
-            )}
-            {!!job.invoice && total > 0 && (
-              <Muted>
-                This adds to {job.invoice.invoice_number}, a {job.invoice.is_gst ? 'GST' : 'non-GST'} bill{job.invoice.is_gst && styleKnown && !inclusive ? ' with GST added on top' : ''}.
-              </Muted>
-            )}
-            <Card>
-              <Row k={onTop ? 'Charges' : 'This visit'} v={money(total)} />
-              {onTop && <Row k="GST added" v={preview.data ? `+ ${money(addedGst)}` : '…'} />}
-              {previousBalance > 0 && <Row k="Previous balance" v={money(previousBalance)} vStyle={{ color: colors.amber }} />}
-              <Row k="Amount due" v={onTop && !preview.data ? '…' : money(due)} strong />
-              {onTop && !!preview.error && !preview.pending && (
-                <Pressable onPress={() => preview.refetch()} hitSlop={6}>
-                  <Text style={{ color: colors.red, fontSize: 13, marginTop: 4 }}>Couldn’t work out the GST. Tap to try again.</Text>
-                </Pressable>
-              )}
-            </Card>
-          </>
-        )}
-
-        {due > 0 && (
-          <>
-            <Field label="Payment" error={e('payment_method')}>
-              <Segmented value={form.payment_method} columns={3} onChange={(v) => setForm((f) => ({ ...f, payment_method: v, payment_reference: '' }))} options={methods} />
-              <Muted style={{ fontSize: 12 }}>
-                {form.payment_method === 'credit' ? 'Nothing collected now; the amount goes to the customer’s outstanding.' : 'Cash and cheques are handed over at your daily cash close.'}
-              </Muted>
-            </Field>
-            {collects && (
-              <>
-                <Field label="Amount collected" error={e('amount_collected') ?? e('amount')} hint="Partial payment is allowed">
-                  <Input value={form.amount_collected === '' ? toMajor(due) : form.amount_collected} keyboardType="decimal-pad" onChangeText={(v) => set('amount_collected', v.replace(/[^\d.]/g, ''))} />
-                </Field>
-                {form.payment_method === 'upi' && collected > 0 && <Button title="Show UPI QR to customer" variant="secondary" icon="qr-code-outline" onPress={() => setShowQr(true)} />}
-                {form.payment_method !== 'cash' && (
-                  <Field label={form.payment_method === 'cheque' ? 'Cheque number' : form.payment_method === 'upi' ? 'UPI reference (optional)' : 'UTR / reference'} required={form.payment_method !== 'upi'} error={e('payment_reference') || e('reference_no')}>
-                    <Input value={form.payment_reference} autoCapitalize="characters" onChangeText={(v) => set('payment_reference', v)} />
-                  </Field>
-                )}
-              </>
-            )}
-          </>
-        )}
-
-        {!cancelling && (
-          <Card
-            title="Customer signature"
-            right={<Badge text={signatureRequired && form.status === 'completed' ? 'required' : 'optional'} tone={signatureRequired && form.status === 'completed' ? (hasSignature ? 'completed' : 'pending') : 'cancelled'} />}
-          >
-            {hasSignature ? (
-              <View style={{ gap: 6 }}>
-                <Image
-                  source={{ uri: queuedSignature?.uri ?? savedSignature?.url }}
-                  resizeMode="contain"
-                  style={{ height: 96, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: '#fff' }}
-                />
-                <Muted>
-                  Signed by {queuedSignature?.signerName ?? visit.signer_name ?? 'customer'}
-                  {queuedSignature ? (queuedSignature.status === 'failed' ? ' · not uploaded' : ' · uploading…') : ''}
-                </Muted>
-              </View>
-            ) : (
-              <Muted style={e('signature') ? { color: colors.red } : undefined}>{e('signature') ?? 'After the work is done, ask the customer to sign on the phone. It is printed on the invoice.'}</Muted>
-            )}
-            <Button title={hasSignature ? 'Sign again' : 'Take customer signature'} icon="create-outline" variant={hasSignature ? 'ghost' : 'secondary'} style={{ marginTop: 10 }} onPress={() => setSigning(true)} />
-          </Card>
-        )}
-
-        <Button title={cancelling ? 'Review cancellation' : 'Review & complete'} size="lg" variant={cancelling ? 'danger' : 'primary'} icon="arrow-forward" onPress={review} />
-      </Screen>
-
-      <Sheet open={pickAction} onClose={() => setPickAction(false)} title="Action taken">
-        {lookups?.action_taken_options.map((a) => (
-          <Pressable key={a.id} onPress={() => { set('action_taken_id', String(a.id)); setPickAction(false); }} style={{ paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-            <Text style={{ fontSize: 16, color: String(a.id) === form.action_taken_id ? colors.brand : colors.text }}>{a.name}</Text>
-          </Pressable>
-        ))}
-      </Sheet>
-      <UpiSheet open={showQr} onClose={() => setShowQr(false)} amount={collected} note={`Job ${job.crm_call_id}`} branchId={job.branch_id} />
-      <SignaturePad
-        open={signing}
-        defaultName={job.customer?.name}
-        onClose={() => setSigning(false)}
-        onSave={(png, name) => {
-          enqueueSignature(visit.id, png, name);
-          setSigning(false);
-          setLocal((l) => ({ ...l, signature: '' }));
-          toast.success('Signature saved');
-        }}
-      />
-    </>
-  );
-}
-
-/** One block of the review: an icon, a title, and either details or a tap to go and change it. */
-function ReviewCard({ icon, title, right, onEdit, onPress, children }: { icon: IconName; title: string; right?: ReactNode; onEdit?: () => void; onPress?: () => void; children?: ReactNode }) {
-  const head = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name={icon} size={17} color={colors.brand} />
-      </View>
-      <Text style={{ flex: 1, fontWeight: '700', color: colors.text, fontSize: 15 }}>{title}</Text>
-      {right}
-      {onEdit && (
-        <Pressable onPress={onEdit} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Edit ${title.toLowerCase()}`}>
-          <Icon name="pencil" size={18} color={colors.brand} />
-        </Pressable>
-      )}
-      {onPress && <Icon name="chevron-forward" size={18} color={colors.faint} />}
-    </View>
-  );
-  const body = (
-    <View style={{ backgroundColor: colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 14, gap: children ? 10 : 0 }}>
-      {head}
-      {children && <View style={{ paddingLeft: 42 }}>{children}</View>}
-    </View>
-  );
-  return onPress ? (
-    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}>
-      {body}
-    </Pressable>
-  ) : (
-    body
-  );
-}
-
-/** After closing the visit: what was billed and paid, the invoice, and a message for the customer. */
-function Completed({ job, result }: { job: Job; result: Done }) {
-  const { user } = useAuth();
-  const [opening, setOpening] = useState(false);
-  const inv = result.invoice;
-  const finished = result.status === 'completed';
-  const paid = inv?.paid_amount ?? 0;
-  const balance = inv?.balance_amount ?? 0;
-  const mode = result.payment ? METHOD_LABEL[result.payment.method] ?? label(result.payment.method) : result.method ? METHOD_LABEL[result.method] ?? label(result.method) : '—';
-  const subtitle = !finished
-    ? result.status === 'cancelled'
-      ? 'The office decides. The job stays open until they do.'
-      : 'The job stays with you. Ask the office to approve the next visit from the job screen.'
-    : !inv
-      ? 'Nothing to bill on this job.'
-      : balance <= 0
-        ? 'Payment received and the invoice has been generated.'
-        : paid > 0
-          ? `Invoice generated. ${money(balance)} is still due.`
-          : 'Invoice generated. The amount is on the customer’s account.';
-
-  const viewInvoice = async () => {
-    if (!inv) return;
-    setOpening(true);
-    try {
-      await openPdf(`/invoices/${inv.id}/pdf`, `invoice-${inv.invoice_number.replace(/[^\w-]/g, '_')}.pdf`);
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setOpening(false);
-    }
-  };
-  const whatsapp = () => {
-    const c = job.customer;
-    const digits = (c?.phone ?? '').replace(/\D/g, '');
-    const phone = digits.length === 10 ? `91${digits}` : digits;
-    const lines = [
-      `Dear ${c?.name ?? 'customer'},`,
-      `Your service job ${job.crm_call_id} is complete.`,
-      inv && `Invoice ${inv.invoice_number} · Total ${money(inv.total_amount)} · Paid ${money(paid)}${balance > 0 ? ` · Balance ${money(balance)}` : ''}`,
-      `Thank you${user?.tenant?.name ? `, ${user.tenant.name}` : ''}.`,
-    ].filter(Boolean);
-    Linking.openURL(`https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`).catch(() => toast.error('Couldn’t open WhatsApp.'));
-  };
-
-  const tone = finished ? { fg: colors.green, bg: colors.greenSoft, icon: 'checkmark' as const } : result.status === 'cancelled' ? { fg: colors.red, bg: colors.redSoft, icon: 'hourglass-outline' as const } : { fg: colors.amber, bg: colors.amberSoft, icon: 'time-outline' as const };
-
-  return (
-    <>
-      <Stack.Screen options={{ title: job.crm_call_id, headerBackVisible: false, gestureEnabled: false }} />
-      <Screen>
-        <View style={{ alignItems: 'center', gap: 10, paddingTop: 12, paddingBottom: 4 }}>
-          <View style={{ width: 96, height: 96, borderRadius: 48, backgroundColor: tone.bg, alignItems: 'center', justifyContent: 'center' }}>
-            <View style={{ width: 72, height: 72, borderRadius: 36, backgroundColor: tone.fg, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={tone.icon} size={44} color={colors.onBrand} />
-            </View>
-          </View>
-          <Text style={{ fontSize: 24, fontWeight: '800', color: colors.heading, textAlign: 'center' }}>
-            {finished ? 'Job Completed!' : result.status === 'cancelled' ? 'Cancellation sent' : `Saved as ${label(result.status).toLowerCase()}`}
-          </Text>
-          <Text style={{ color: colors.muted, textAlign: 'center', fontSize: 15, paddingHorizontal: 12 }}>{subtitle}</Text>
-        </View>
-
-        <Card>
-          <Row k="Job number" v={job.crm_call_id} strong />
-          <Row k="Customer" v={job.customer?.name ?? '—'} strong />
-          {inv && (
-            <>
-              <Row k="Total amount" v={money(inv.total_amount)} strong />
-              <Row k="Amount paid" v={money(paid)} strong vStyle={{ color: colors.green }} />
-              {balance > 0 && <Row k="Balance due" v={money(balance)} strong vStyle={{ color: colors.amber }} />}
-              <Row k="Payment mode" v={mode} />
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 }}>
-                <Text style={{ color: colors.muted, fontSize: 14 }}>Invoice number</Text>
-                {/* Long-press to copy. */}
-                <Text selectable style={{ color: colors.brand, fontWeight: '700', fontSize: 14 }}>
-                  {inv.invoice_number}
-                </Text>
-              </View>
-            </>
-          )}
-        </Card>
-
-        {inv && <Button title="View invoice" size="lg" icon="eye-outline" loading={opening} onPress={viewInvoice} />}
-        {finished && !!job.customer?.phone && <Button title="Share via WhatsApp" size="lg" variant="secondary" icon="logo-whatsapp" onPress={whatsapp} />}
-        <Button title="Back to jobs" size="lg" variant="secondary" icon="home-outline" onPress={() => router.dismissTo('/jobs')} />
-      </Screen>
-    </>
   );
 }

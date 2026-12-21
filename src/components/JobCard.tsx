@@ -1,8 +1,9 @@
-import { memo, type ReactElement } from 'react';
+import { memo, useState, type ReactElement } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import { router } from 'expo-router';
 import { Text } from '@/components/Text';
 import { callAge, date, label, schedule } from '@/lib/format';
+import { NumberSheet } from '@/components/AlternateNumber';
 import { brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
 import type { Job } from '@/lib/types';
 import { Badge, Icon, type IconName } from '@/components/ui';
@@ -78,44 +79,64 @@ export function jobMapUrl(job: Job): string | null {
 
 function ActionPill({ icon, text, color, bg, onPress }: { icon: IconName; text: string; color: string; bg: string; onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} hitSlop={6} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: bg, borderRadius: radius.sm, paddingHorizontal: 12, paddingVertical: 8, opacity: pressed ? 0.6 : 1 })}>
-      <Icon name={icon} size={15} color={color} />
-      <Text style={{ color, fontWeight: '700', fontSize: 13 }}>{text}</Text>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={text} style={({ pressed }) => ({ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: bg, borderRadius: radius.sm, paddingHorizontal: 4, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name={icon} size={17} color={color} />
+      <Text numberOfLines={1} style={{ color, fontWeight: '700', fontSize: 13, flexShrink: 1 }}>{text}</Text>
     </Pressable>
   );
 }
 
-/** Call / WhatsApp / Directions quick actions. The pills handle their own taps, so the card doesn't open. */
+/** One of the customer's numbers: tap to call it. */
+function NumberPill({ title, number, onPress }: { title: string; number: string | null; onPress: () => void }) {
+  const fg = number ? colors.green : colors.brand;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={number ? `Call ${title.toLowerCase()} ${number}` : 'Add alternate number'} style={({ pressed }) => ({ flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: radius.sm, paddingHorizontal: 10, backgroundColor: number ? colors.greenSoft : 'transparent', borderWidth: 1, borderStyle: number ? 'solid' : 'dashed', borderColor: number ? colors.greenSoft : colors.inputBorder, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name={number ? 'call' : 'add-circle'} size={18} color={fg} />
+      <View style={{ flex: 1 }}>
+        <Text numberOfLines={1} style={{ fontSize: 11, color: colors.muted }}>{number ? title : 'Alternate number'}</Text>
+        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ fontSize: 14, fontWeight: '700', color: fg }}>{number ?? 'Add'}</Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Both numbers to call, side by side, then WhatsApp and Directions. They handle their own taps, so the card doesn't open. */
 export function JobActions({ job }: { job: Job }) {
   const phone = job.customer?.phone?.trim();
   // The customer's second number: often a family member who is at home when the customer isn't.
   const alt = job.customer?.alt_phone?.trim();
   const map = jobMapUrl(job);
-  if (!phone && !alt && !map) return null;
+  const [adding, setAdding] = useState(false);
+  const closed = ['completed', 'cancelled'].includes(job.status); // nothing more can be added to it
   const wa = phone ? (phone.replace(/\D/g, '').length === 10 ? '91' + phone.replace(/\D/g, '') : phone.replace(/\D/g, '')) : '';
+  const dial = (number: string) => Linking.openURL(`tel:${number}`).catch(() => undefined);
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {phone && <ActionPill icon="call" text="Call" color={colors.green} bg={colors.greenSoft} onPress={() => Linking.openURL(`tel:${phone}`).catch(() => undefined)} />}
-      {alt && <ActionPill icon="call-outline" text="Call alternate" color={colors.green} bg={colors.greenSoft} onPress={() => Linking.openURL(`tel:${alt}`).catch(() => undefined)} />}
-      {phone && <ActionPill icon="logo-whatsapp" text="WhatsApp" color={colors.whatsapp} bg={colors.greenSoft} onPress={() => Linking.openURL(`https://wa.me/${wa}`).catch(() => undefined)} />}
-      {map && <ActionPill icon="navigate" text="Directions" color={colors.brand} bg={colors.brandSoft} onPress={() => Linking.openURL(map).catch(() => undefined)} />}
+    <View style={{ gap: 8 }}>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {phone && <NumberPill title="Main number" number={phone} onPress={() => dial(phone)} />}
+        {(alt || !closed) && <NumberPill title="Alternate number" number={alt || null} onPress={() => (alt ? dial(alt) : setAdding(true))} />}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {phone && <ActionPill icon="logo-whatsapp" text="WhatsApp" color={colors.whatsapp} bg={colors.greenSoft} onPress={() => Linking.openURL(`https://wa.me/${wa}`).catch(() => undefined)} />}
+        {map && <ActionPill icon="navigate" text="Directions" color={colors.brand} bg={colors.brandSoft} onPress={() => Linking.openURL(map).catch(() => undefined)} />}
+      </View>
+      {adding && <NumberSheet job={job} current="" onClose={() => setAdding(false)} />}
     </View>
   );
 }
 
-/** Memoised: a list redraws only the cards whose job changed, not all of them on every refresh. */
+/** Every card has a red outline and shadow, so a technician sees where one job ends and the next begins. Memoised: a list redraws only the cards whose job changed, not all of them on every refresh. */
 export const JobCard = memo(function JobCard({ job: j }: { job: Job }) {
   const p = j.customer_product;
   const c = j.customer;
   // Brand · product type · model, as the office's job form names them.
   const product = [brandOf(p), productTypeOf(p) ?? j.product_category, modelOf(p)].filter(Boolean).join(' · ');
   const serial = p?.serial_no || p?.outdoor_serial_no;
-  const phones = [c?.phone, c?.alt_phone].filter(Boolean).join(' · ');
   const old = (j.call_age_days ?? 0) >= 7 ? colors.red : (j.call_age_days ?? 0) >= 3 ? colors.amber : colors.muted;
   return (
     <Pressable
       onPress={() => router.push({ pathname: '/job/[id]', params: { id: j.id } })}
-      style={({ pressed }) => ({ backgroundColor: pressed ? colors.bg : colors.card, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, padding: 14, gap: 10 })}
+      style={({ pressed }) => ({ backgroundColor: pressed ? colors.bg : colors.card, borderRadius: radius.md, borderWidth: 1.5, borderColor: colors.redBorder, boxShadow: '0px 4px 14px rgba(220, 38, 38, 0.22)', padding: 14, gap: 10 })}
     >
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <View style={{ flexShrink: 1 }}>
@@ -155,13 +176,6 @@ export const JobCard = memo(function JobCard({ job: j }: { job: Job }) {
       </View>
 
       <JobAddress job={j} />
-
-      {phones ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Icon name="call-outline" size={14} color={colors.muted} />
-          <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }} numberOfLines={1}>{phones}</Text>
-        </View>
-      ) : null}
 
       <JobTags job={j} />
 

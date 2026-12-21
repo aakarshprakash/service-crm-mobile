@@ -131,7 +131,16 @@ export function VoiceNotes({ visit }: { visit: Visit }) {
   ];
 
   return (
-    <Card title="Voice notes" right={<Muted>{rows.length || ''}</Muted>}>
+    <Card>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="mic-outline" size={24} color={colors.brand} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>Voice notes{rows.length ? ` (${rows.length})` : ''}</Text>
+          <Muted style={{ fontSize: 13 }}>What the customer said, parts to order, things to check next time.</Muted>
+        </View>
+      </View>
       {rows.map((r) => {
         const active = playingId === r.key;
         const progress = active && status.duration ? Math.min(1, status.currentTime / status.duration) : 0;
@@ -168,7 +177,6 @@ export function VoiceNotes({ visit }: { visit: Visit }) {
           <Text style={{ color: colors.brand, fontWeight: '600' }}>Record a voice note</Text>
         </Pressable>
       )}
-      {!rows.length && !rec.isRecording && <Muted style={{ marginTop: 8, fontSize: 12 }}>What the customer said, parts to order, things to check next time.</Muted>}
     </Card>
   );
 }

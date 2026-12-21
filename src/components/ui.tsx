@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type TextStyle, type ViewStyle,
 } from 'react-native';
@@ -21,18 +21,25 @@ export function Icon({ name, size = 20, color = colors.text }: { name: IconName;
 // `headerless`: no navigation header above (e.g. the forced password screen), so the keyboard offset is only the status bar.
 export function Screen({ children, refreshing, onRefresh, padded = true, style, headerless }: { children: ReactNode; refreshing?: boolean; onRefresh?: () => void; padded?: boolean; style?: StyleProp<ViewStyle>; headerless?: boolean }) {
   const insets = useSafeAreaInsets();
+  const box = useRef<View>(null);
+  // How far down the window this view starts: the status bar and header, and whatever else sits above it (a visit's
+  // timer and steps). Assuming only the header left the number pad covering the field being typed in.
+  const header = insets.top + (headerless ? 0 : 56);
+  const [top, setTop] = useState(header);
   return (
-    // Android draws edge to edge, so the window no longer shrinks for the keyboard: pad on both
-    // platforms (offset = status bar + header, which sit above this view) so fields stay visible.
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding" keyboardVerticalOffset={insets.top + (headerless ? 0 : 56)}>
+    <View ref={box} style={{ flex: 1 }} onLayout={() => box.current?.measureInWindow((_x, y) => setTop(Math.max(header, Math.round(y))))}>
+    {/* Android draws edge to edge, so the window no longer shrinks for the keyboard: pad on both platforms. */}
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.bg }} behavior="padding" keyboardVerticalOffset={top}>
       <ScrollView
-        contentContainerStyle={[padded && { padding: 16, paddingBottom: 32 }, { gap: 12 }, style]}
+        // Clear of the phone's own buttons (three-button navigation is tall on some Samsung phones).
+        contentContainerStyle={[padded && { padding: 16, paddingBottom: 32 + insets.bottom }, { gap: 12 }, style]}
         keyboardShouldPersistTaps="handled"
         refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} colors={[colors.brand]} /> : undefined}
       >
         {children}
       </ScrollView>
     </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -46,6 +53,25 @@ export function Card({ children, title, right, style, padded = true }: { childre
         </View>
       )}
       <View style={padded ? { padding: 16, paddingTop: title || right ? 0 : 16 } : undefined}>{children}</View>
+    </View>
+  );
+}
+
+/** A card that shows one line until it is tapped. `always` stays in view: something still to do shouldn't be hidden. */
+export function Fold({ title, detail, detailColor, right, always, children }: { title: string; detail?: string; detailColor?: string; right?: string; always?: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.card}>
+      <Pressable onPress={() => setOpen((o) => !o)} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${title}${right ? `, ${right}` : ''}. ${open ? 'Hide' : 'Show'} details`} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 16, opacity: pressed ? 0.6 : 1 })}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={styles.cardTitle}>{title}</Text>
+          {!!detail && <Text style={{ fontSize: 13, color: detailColor ?? colors.muted, fontWeight: detailColor ? '700' : '400' }}>{detail}</Text>}
+        </View>
+        {!!right && <Text style={{ fontSize: 16, fontWeight: '800', color: colors.text }}>{right}</Text>}
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={20} color={colors.muted} />
+      </Pressable>
+      {open && <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>{children}</View>}
+      {!!always && <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>{always}</View>}
     </View>
   );
 }
@@ -113,6 +139,11 @@ const toIsoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pa
 const fromIsoDate = (s: string) => (ISO_DATE.test(s) ? new Date(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, Number(s.slice(8, 10))) : new Date());
 
 /** A date (YYYY-MM-DD) picked from the phone's calendar. Tapping the box opens it; there is no keyboard. */
+/** Android's calendar, opened straight from a button. Nothing happens when it is cancelled. */
+export function openDatePicker(value: string, onPick: (v: string) => void, limits?: { minimumDate?: Date; maximumDate?: Date }) {
+  DateTimePickerAndroid.open({ value: fromIsoDate(value), mode: 'date', ...limits, onChange: (e: DateTimePickerEvent, d?: Date) => e.type === 'set' && d && onPick(toIsoDate(d)) });
+}
+
 export function DateField({ value, onChange, invalid, placeholder = 'Select date', minimumDate, maximumDate }: {
   value: string; onChange: (v: string) => void; invalid?: boolean; placeholder?: string; minimumDate?: Date; maximumDate?: Date;
 }) {
@@ -229,6 +260,80 @@ export function Banner({ tone = 'warn', icon, title, message, children }: { tone
   );
 }
 
+/** Boxes that open a list: what was chosen, or a prompt. */
+export function PickBox({ value, placeholder, onPress, invalid, icon }: { value?: string | null; placeholder: string; onPress: () => void; invalid?: boolean; icon?: IconName }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={value ? `${value}. Change` : placeholder}
+      style={({ pressed }) => [styles.input, { height: undefined, minHeight: 48, paddingVertical: 11, flexDirection: 'row', alignItems: 'center', gap: 10 }, invalid && { borderColor: colors.red }, pressed && { borderColor: colors.brand }]}
+    >
+      {icon && <Ionicons name={icon} size={18} color={value ? colors.brand : colors.faint} />}
+      <Text style={{ flex: 1, fontSize: 16, color: value ? colors.text : colors.faint }}>{value || placeholder}</Text>
+      <Ionicons name="chevron-down" size={18} color={colors.faint} />
+    </Pressable>
+  );
+}
+
+export interface PickOption { value: string; label: string; detail?: string; right?: string }
+
+/**
+ * A list to pick one from, with a search box once it is long enough to need one. `extra` sits on top (e.g. "Not linked
+ * to a job"); `onCustom` offers what was typed when the list doesn't have it.
+ */
+export function PickSheet({ open, onClose, title, options, value, onPick, searchPlaceholder = 'Search', emptyText = 'Nothing here yet.', extra, customLabel, onCustom, loading }: {
+  open: boolean; onClose: () => void; title: string; options: PickOption[]; value?: string; onPick: (value: string) => void;
+  searchPlaceholder?: string; emptyText?: string; extra?: PickOption; customLabel?: (typed: string) => string; onCustom?: (typed: string) => void; loading?: boolean;
+}) {
+  const [search, setSearch] = useState('');
+  const close = () => {
+    setSearch('');
+    onClose();
+  };
+  const words = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = options.filter((o) => words.every((w) => `${o.label} ${o.detail ?? ''}`.toLowerCase().includes(w)));
+  const row = (o: PickOption, first: boolean) => {
+    const on = o.value === value;
+    return (
+      <Pressable
+        key={o.value}
+        onPress={() => { onPick(o.value); close(); }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: on }}
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 13, minHeight: 48, borderTopWidth: first ? 0 : 1, borderTopColor: colors.border, backgroundColor: pressed || on ? colors.brandSoft : 'transparent' })}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 16, fontWeight: on ? '700' : '500', color: on ? colors.brand : colors.text }}>{o.label}</Text>
+          {!!o.detail && <Muted>{o.detail}</Muted>}
+        </View>
+        {!!o.right && <Text style={{ fontWeight: '600', color: colors.textSoft }}>{o.right}</Text>}
+        {on && <Ionicons name="checkmark" size={20} color={colors.brand} />}
+      </Pressable>
+    );
+  };
+  return (
+    <Sheet
+      open={open}
+      onClose={close}
+      title={title}
+      top={options.length > 6 || onCustom ? <Input value={search} onChangeText={setSearch} placeholder={searchPlaceholder} autoCorrect={false} accessibilityLabel={searchPlaceholder} /> : undefined}
+    >
+      <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, overflow: 'hidden' }}>
+        {extra && !words.length && row(extra, true)}
+        {list.map((o, i) => row(o, i === 0 && !(extra && !words.length)))}
+        {onCustom && customLabel && (
+          <Pressable onPress={() => { onCustom(search.trim()); close(); }} accessibilityRole="button" style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 13, minHeight: 48, borderTopWidth: list.length ? 1 : 0, borderTopColor: colors.border, backgroundColor: pressed ? colors.brandSoft : 'transparent' })}>
+            <Ionicons name="add-circle-outline" size={20} color={colors.brand} />
+            <Text style={{ flex: 1, fontSize: 16, fontWeight: '600', color: colors.brand }}>{customLabel(search.trim())}</Text>
+          </Pressable>
+        )}
+        {!list.length && !onCustom && <Muted style={{ padding: 16 }}>{loading ? 'Loading…' : words.length ? `Nothing matches “${search.trim()}”.` : emptyText}</Muted>}
+      </View>
+    </Sheet>
+  );
+}
+
 const FLOW = [{ key: 'job', label: 'Job' }, { key: 'check', label: 'Check' }, { key: 'service', label: 'Service' }, { key: 'complete', label: 'Complete' }] as const;
 
 /** Where the technician is on a job: Job → Check → Service → Complete. */
@@ -304,7 +409,8 @@ export function ErrorView({ error, onRetry }: { error: unknown; onRetry?: () => 
 }
 
 /** Bottom sheet style modal. */
-export function Sheet({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
+// `top`: stays put above what scrolls, e.g. a search box.
+export function Sheet({ open, onClose, title, children, footer, top }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; top?: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
     // Full-screen modal window, so the keyboard position and this view share coordinates.
@@ -318,6 +424,7 @@ export function Sheet({ open, onClose, title, children, footer }: { open: boolea
               <Ionicons name="close" size={24} color={colors.muted} />
             </Pressable>
           </View>
+          {top && <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>{top}</View>}
           <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }} keyboardShouldPersistTaps="handled">
             {children}
           </ScrollView>

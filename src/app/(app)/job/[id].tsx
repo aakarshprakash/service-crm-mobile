@@ -8,16 +8,19 @@ import { useAuth } from '@/lib/auth';
 import { callAge, date, dateTime, label, money, qty, schedule } from '@/lib/format';
 import { fieldError, isGone, useApiMutation } from '@/lib/hooks';
 import { DASHBOARD_KEY, useTechDashboard } from '@/lib/punch';
-import type { Job, PreviousService } from '@/lib/types';
+import { jobInvoices, type Invoice, type Job, type PreviousService } from '@/lib/types';
 import { toast } from '@/components/toast';
-import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
-import { BillSummary } from '@/components/BillSummary';
+import { Badge, Banner, BottomBar, Button, Card, ErrorView, Field, FlowSteps, Fold, Icon, Input, Loading, Muted, Screen, Sheet, type IconName } from '@/components/ui';
+import { AlternateNumber } from '@/components/AlternateNumber';
+import { AllBills, BillSummary } from '@/components/BillSummary';
 import { CollectPayment } from '@/components/CollectPayment';
 import { CustomerLocationCard, useCollectLocation } from '@/components/CustomerLocation';
 import { JobAddress, JobTags, ScheduleChip } from '@/components/JobCard';
 import { ComplaintCard, EarlierPhotos, ProductCard, VisitInfoCard, brandOf, modelOf, productTypeOf } from '@/components/JobDetails';
-import { JobTimeline } from '@/components/JobTimeline';
+import { JobNotes } from '@/components/JobNotes';
 import { PunchFirst } from '@/components/PunchFirst';
+import { RescheduleVisit } from '@/components/RescheduleVisit';
+import { typedParts } from '@/components/visit/SpareParts';
 import { colors, radius } from '@/components/theme';
 
 /** Jobs already warned about a missing location in this run of the app: once is enough. */
@@ -38,9 +41,10 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const qc = useQueryClient();
   const dash = useTechDashboard().data;
   const [punchFirst, setPunchFirst] = useState(false);
-  const [collecting, setCollecting] = useState(false);
+  const [collecting, setCollecting] = useState<Invoice | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
+  const [rescheduling, setRescheduling] = useState(false);
   const { collect, locating } = useCollectLocation(job);
 
   const active = job.visits?.find((v) => v.status === 'in_progress');
@@ -48,10 +52,15 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
   const p = job.customer_product;
   const address = [c?.address, c?.city, c?.pincode].filter(Boolean).join(', ');
   const history = (job.visits ?? []).filter((v) => v.status !== 'in_progress');
-  const parts = (job.visits ?? []).flatMap((v) => v.inventory_usage ?? []);
+  const parts = (job.visits ?? []).flatMap((v) => [
+    ...(v.inventory_usage ?? []).map((u) => ({ key: `u${u.id}`, name: u.item?.name, detail: `${qty(u.quantity)} ${u.item?.unit_of_measure ?? ''} × ${money(u.unit_price)}${u.from_technician_stock ? ' · from your parts' : ''}`, total: u.total_price })),
+    ...typedParts(v).map((c) => ({ key: `c${c.id}`, name: c.description, detail: `${qty(c.quantity)} × ${money(c.unit_price)}${c.under_warranty ? ' · under warranty' : ''}`, total: c.total_price })),
+  ]);
   const phone = (c?.phone ?? '').replace(/\D/g, '');
   const finished = ['completed', 'cancelled'].includes(job.status);
   const canStart = STARTABLE.includes(job.status);
+  // Customer not at home or wants another day: the technician moves the visit, the job stays theirs.
+  const canReschedule = canStart || (job.status === 'in_progress' && !!active);
   const missingLocation = c?.lat == null && !finished && job.status !== 'cancel_requested';
 
   // Ask as soon as the job opens: the technician may well be standing at the customer's place.
@@ -120,7 +129,6 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{c?.name}</Text>
           <Muted>
             {c?.phone}
-            {c?.alt_phone ? ` · ${c.alt_phone}` : ''}
             {c?.crm_id ? ` · CRM ID ${c.crm_id}` : ''}
           </Muted>
           <View style={{ marginTop: 10 }}>
@@ -132,6 +140,13 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
             <Action icon="logo-whatsapp" label="WhatsApp" color={colors.whatsapp} onPress={() => Linking.openURL(`https://wa.me/${phone.length === 10 ? '91' + phone : phone}`)} />
             <Action icon="navigate" label="Directions" color={colors.brand} onPress={() => Linking.openURL(mapsLink(job, true) ?? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`)} />
           </View>
+          {canReschedule && (
+            <View style={{ marginTop: 12, gap: 4 }}>
+              <Button title="Reschedule visit" variant="secondary" icon="calendar-outline" onPress={() => setRescheduling(true)} />
+              <Muted style={{ textAlign: 'center', fontSize: 12 }}>Customer not available? Pick a new day and time.</Muted>
+            </View>
+          )}
+          <AlternateNumber job={job} />
         </Card>
 
         {!finished && job.status !== 'cancel_requested' && <CustomerLocationCard job={job} />}
@@ -141,40 +156,38 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
         <View style={{ marginTop: 2 }}>
           <JobTags job={job} />
         </View>
-        <ComplaintCard job={job} title="Job summary" />
+        <ComplaintCard job={job} />
         <ProductCard job={job} />
         <VisitInfoCard job={job} />
         <EarlierPhotos job={job} exceptVisitId={active?.id} title="Photos on this job" />
 
-        <JobTimeline job={job} />
+        <JobNotes job={job} />
 
         {!!parts.length && (
-          <Card title="Parts used on this job" padded={false}>
+          <Fold title={`Spare parts used (${parts.length})`} right={money(parts.reduce((a, u) => a + u.total, 0))}>
             {parts.map((u, i) => (
-              <View key={u.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
+              <View key={u.key} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '600', color: colors.text }}>{u.item?.name}</Text>
-                  <Muted>
-                    {qty(u.quantity)} {u.item?.unit_of_measure} × {money(u.unit_price)}
-                    {u.from_technician_stock ? ' · from your parts' : ''}
-                  </Muted>
+                  <Text style={{ fontWeight: '600', color: colors.text }}>{u.name}</Text>
+                  <Muted>{u.detail}</Muted>
                 </View>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total_price)}</Text>
+                <Text style={{ fontWeight: '600', color: colors.text }}>{money(u.total)}</Text>
               </View>
             ))}
-          </Card>
+          </Fold>
         )}
 
-        {job.invoice && (
-          <BillSummary invoice={job.invoice}>
-            {job.invoice.balance_amount > 0 && !active && <Button title={`Collect balance ${money(job.invoice.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(true)} />}
+        <AllBills job={job} />
+        {jobInvoices(job).map((inv) => (
+          <BillSummary key={inv.id} invoice={inv}>
+            {inv.balance_amount > 0 && !active && !inv.is_prebill && <Button title={`Collect balance ${money(inv.balance_amount)}`} size="sm" icon="cash-outline" onPress={() => setCollecting(inv)} />}
           </BillSummary>
-        )}
+        ))}
 
         {!!history.length && (
-          <Card title="Visits on this job" padded={false}>
+          <Fold title={`Earlier visits (${history.length})`} detail={`Last one ${date(history.map((v) => v.start_time).sort().at(-1)!)}`}>
             {history.map((v, i) => (
-              <View key={v.id} style={{ padding: 14, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, gap: 2 }}>
+              <View key={v.id} style={{ paddingVertical: 10, borderTopWidth: i ? 1 : 0, borderTopColor: colors.border, gap: 2 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                   <Text style={{ fontWeight: '600', color: colors.text }}>{date(v.start_time)}</Text>
                   <Badge text={v.status} />
@@ -185,7 +198,7 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
                 {v.service_summary && <Text style={{ color: colors.text, fontSize: 13 }}>{v.service_summary}</Text>}
               </View>
             ))}
-          </Card>
+          </Fold>
         )}
 
         <PreviousServices jobId={job.id} />
@@ -219,27 +232,28 @@ function JobView({ job, refreshing, refetch }: { job: Job; refreshing: boolean; 
           router.push({ pathname: '/start/[id]', params: { id: job.id } });
         }}
       />
-      {collecting && job.invoice && (
+      {collecting && (
         <CollectPayment
-          invoiceId={job.invoice.id}
-          due={job.invoice.balance_amount}
+          invoiceId={collecting.id}
+          due={collecting.balance_amount}
           note={`Job ${job.crm_call_id}`}
           branchId={job.branch_id}
-          onClose={() => setCollecting(false)}
+          onClose={() => setCollecting(null)}
           onDone={() => {
-            setCollecting(false);
+            setCollecting(null);
             refetch();
           }}
         />
       )}
-      <CancelRequest job={job} open={cancelling} onClose={() => setCancelling(false)} />
+      <CancelRequest job={job} open={cancelling} onClose={() => setCancelling(false)} onReschedule={() => { setCancelling(false); setRescheduling(true); }} />
+      <RescheduleVisit job={job} open={rescheduling} onClose={() => setRescheduling(false)} visitRunning={!!active} />
       <ResumeRequest job={job} open={resuming} onClose={() => setResuming(false)} />
     </>
   );
 }
 
 /** The technician can only ask: the job stays with them until the office approves or rejects it. */
-function CancelRequest({ job, open, onClose }: { job: Job; open: boolean; onClose: () => void }) {
+function CancelRequest({ job, open, onClose, onReschedule }: { job: Job; open: boolean; onClose: () => void; onReschedule: () => void }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
   const m = useApiMutation(() => api.post(`/jobs/${job.id}/cancel-request`, { reason: reason.trim() }), {
@@ -265,6 +279,9 @@ function CancelRequest({ job, open, onClose }: { job: Job; open: boolean; onClos
         </>
       }
     >
+      <Banner tone="info" icon="calendar-outline" title="Customer not available?" message="Don’t cancel. Reschedule the visit to another day instead.">
+        <Button title="Reschedule visit" variant="secondary" size="sm" icon="calendar-outline" onPress={onReschedule} />
+      </Banner>
       <Muted>The office decides. Until then the job shows as waiting, and if they reject it, it comes back to you.</Muted>
       <Field label="Reason" required error={fieldError(m.error, 'reason') ?? fieldError(m.error, 'job')} hint="At least 10 characters, so the office can decide.">
         <Input multiline maxLength={500} value={reason} onChangeText={setReason} placeholder="Why should this job be cancelled?" />
