@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Alert, Linking, View } from 'react-native';
+import { Alert, Linking } from 'react-native';
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Text } from '@/components/Text';
 import { api, ApiError, type Envelope } from '@/lib/api';
 import { isGone, useLookups } from '@/lib/hooks';
 import { getPosition, PERMISSION_OFF, tryPosition } from '@/lib/location';
@@ -10,12 +9,9 @@ import { DASHBOARD_KEY, type TechDashboard } from '@/lib/punch';
 import type { Job, Visit } from '@/lib/types';
 import { toast } from '@/components/toast';
 import { ProductFields, callPayload, checkCallForm, initialCallForm, missingProductDetails, type CallForm } from '@/components/CallDetails';
-import { ComplaintCard } from '@/components/JobDetails';
-import { AlternateNumber } from '@/components/AlternateNumber';
 import { CustomerLocationCard } from '@/components/CustomerLocation';
 import { PunchFirst } from '@/components/PunchFirst';
 import { Banner, BottomBar, Button, Card, Empty, ErrorView, FlowSteps, Loading, Muted, Screen, Segmented } from '@/components/ui';
-import { colors } from '@/components/theme';
 
 /** Jobs already reminded about since the app was opened: once each is enough. */
 const reminded = new Set<number>();
@@ -23,8 +19,8 @@ const reminded = new Set<number>();
 type ServiceType = 'on_site' | 'tele_call' | 'office';
 
 /**
- * Step 2 of a job: check the complaint and product details, fix what's wrong or missing,
- * pick how the call is being served, then start (timer and location).
+ * Step 2 of a job: save the location, fix product details that are wrong or missing, pick how the call is being served,
+ * then start (timer and location). Customer and complaint stay on the job screen, so the product isn't scrolled away.
  */
 export default function StartService() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -65,7 +61,6 @@ function StartForm({ job }: { job: Job }) {
   const [locError, setLocError] = useState<string | null>(null);
   const [punchFirst, setPunchFirst] = useState(false);
   const { data: lookups } = useLookups();
-  const c = job.customer;
   // Said once on opening the page, while they stand at the unit. They can still start without it.
   useEffect(() => {
     if (reminded.has(job.id) || !lookups) return;
@@ -152,25 +147,8 @@ function StartForm({ job }: { job: Job }) {
       <Screen>
         <FlowSteps current="check" />
 
-        <Card>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{c?.name}</Text>
-              <Muted>{c?.phone}</Muted>
-              {!!c?.address && <Muted>{[c.address, c.city, c.pincode].filter(Boolean).join(', ')}</Muted>}
-            </View>
-            <View style={{ gap: 6 }}>
-              <Button title="Call" size="sm" variant="secondary" icon="call" onPress={() => Linking.openURL(`tel:${c?.phone}`)} />
-              {!!c?.alt_phone?.trim() && <Button title="Alternate" size="sm" variant="secondary" icon="call-outline" onPress={() => Linking.openURL(`tel:${c.alt_phone!.trim()}`)} />}
-            </View>
-          </View>
-          <AlternateNumber job={job} />
-          <Muted style={{ fontSize: 12, marginTop: 8 }}>Other customer details wrong? Ask the office to correct them.</Muted>
-        </Card>
-
         <CustomerLocationCard job={job} />
 
-        <ComplaintCard job={job} />
         <ProductFields job={job} form={form} set={set} error={(f) => local[f] ?? errors?.field(f)} scanHint="Scanned. It’s saved when you start the service." />
 
         <Card title="Where are you doing this job?">
