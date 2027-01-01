@@ -8,14 +8,15 @@ import { Empty, ErrorView, Icon, Input, Loading, Segmented } from '@/components/
 import { JobCard } from '@/components/JobCard';
 import { colors } from '@/components/theme';
 
-type Tab = 'all' | 'todo' | 'waiting' | 'done';
+type Tab = 'all' | 'todo' | 'waiting' | 'parts' | 'done';
 
 // "All" comes first and is the default: every job that isn't finished. Completed and cancelled ones are under "Done".
 // Every status is in one of the others, so no job can go missing.
 const TABS: { value: Tab; label: string; statuses: JobStatus[] }[] = [
   { value: 'all', label: 'All', statuses: ['open', 'in_progress', 'pending', 'part_pending', 'cancel_requested'] },
   { value: 'todo', label: 'Open', statuses: ['open', 'in_progress'] },
-  { value: 'waiting', label: 'Pending', statuses: ['pending', 'part_pending', 'cancel_requested'] },
+  { value: 'waiting', label: 'Pending', statuses: ['pending', 'cancel_requested'] },
+  { value: 'parts', label: 'Part pending', statuses: ['part_pending'] },
   { value: 'done', label: 'Done', statuses: ['completed', 'cancelled'] },
 ];
 
@@ -49,14 +50,14 @@ export default function Jobs() {
     <View style={{ flex: 1 }}>
       <View style={{ padding: 16, paddingBottom: 6, gap: 10 }}>
         <View>
-          <Input value={search} onChangeText={setSearch} placeholder="Search name, phone or job number" style={{ paddingLeft: 40 }} returnKeyType="search" />
+          <Input value={search} onChangeText={setSearch} placeholder="Search name, phone, job no. or part code" style={{ paddingLeft: 40 }} returnKeyType="search" />
           <View style={{ position: 'absolute', left: 12, top: 13 }}>
             <Icon name="search" size={18} color={colors.faint} />
           </View>
         </View>
         {!debounced && (
           <Segmented
-            columns={4}
+            columns={3}
             value={tab}
             onChange={setTab}
             options={TABS.map((t) => ({

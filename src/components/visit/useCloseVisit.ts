@@ -110,6 +110,9 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
   const savedSignature = visit.images?.find((i) => i.type === 'signature');
   const hasSignature = !!queuedSignature || !!savedSignature;
   const needsSignature = !!user?.tenant?.require_signature && form.status === 'completed';
+  // The company can ask for a voice note saying why a job is left pending (not part pending). Same rule as the server.
+  const needsVoice = !!user?.tenant?.require_voice_on_pending && form.status === 'pending';
+  const hasVoice = uploads.some((u) => u.kind === 'voice') || !!visit.voice_notes?.length;
   const [waitingUploads, setWaitingUploads] = useState(false);
   // Kept for a second try: the same save sent again is recognised by the server, so a lost answer isn't closed twice.
   const position = useRef<Position | null | undefined>(undefined);
@@ -191,6 +194,7 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
       if (!summary) p.service_summary = cancelling ? 'Write why this job should be cancelled.' : 'Enter a short service summary.';
       else if (cancelling && summary.length < 10) p.service_summary = 'Write a clear reason (at least 10 characters) so the office can decide.';
       if (cancelling && visit.inventory_usage?.length) p.status = 'Remove the parts taken from stock on the Spare parts page first.';
+      if (needsVoice && !hasVoice) p.voice = 'Record a voice note saying why the job is pending.';
       return p;
     },
     bill: () => {
@@ -244,6 +248,7 @@ export function useCloseVisit({ job, visit, onDone, goTo }: { job: Job; visit: V
     both, collects, collected, upiPart, split, setSplit,
     // sign-off
     uploads, queuedSignature, savedSignature, hasSignature, needsSignature, waitingUploads,
+    visit, needsVoice, hasVoice,
     // closing
     passes, reviewing, setReviewing, submit,
     /** Keeps the bill on the server while the visit is open, so closing the app doesn't lose it. Losing this save is harmless. */

@@ -95,7 +95,10 @@ export default function Home() {
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <StatTile label="Open" icon="briefcase-outline" value={d.counts.open + d.counts.in_progress} tone={colors.brand} onPress={() => router.push({ pathname: '/jobs', params: { status: 'todo' } })} />
-        <StatTile label="Pending" icon="time-outline" value={d.counts.pending + (d.counts.part_pending ?? 0) + (d.counts.cancel_requested ?? 0)} tone={colors.red} onPress={() => router.push({ pathname: '/jobs', params: { status: 'waiting' } })} />
+        <StatTile label="Pending" icon="time-outline" value={d.counts.pending + (d.counts.cancel_requested ?? 0)} tone={colors.red} onPress={() => router.push({ pathname: '/jobs', params: { status: 'waiting' } })} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <StatTile label="Part pending" icon="construct-outline" value={d.counts.part_pending ?? 0} tone={colors.amber} onPress={() => router.push({ pathname: '/jobs', params: { status: 'parts' } })} />
         <StatTile label="Done" icon="checkmark-circle-outline" value={d.counts.completed} tone={colors.accent} onPress={() => router.push({ pathname: '/jobs', params: { status: 'done' } })} />
       </View>
 

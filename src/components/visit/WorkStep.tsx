@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Text } from '@/components/Text';
 import { Banner, BottomBar, Button, Field, Input, PickBox, PickSheet, Screen, Segmented } from '@/components/ui';
 import { toast } from '@/components/toast';
+import { VoiceNotes } from '@/components/VoiceNotes';
 import { colors } from '@/components/theme';
 import { RESULT_LABEL, type CloseVisit } from './useCloseVisit';
 
@@ -44,6 +45,12 @@ export function WorkStep({ c, stockParts, earlierSummary, onNext, onCancelReview
         )}
         {(form.status === 'pending' || form.status === 'part_pending') && (
           <Banner tone="info" icon="information-circle-outline" title="The job stays with you" message="To go back for the next visit, ask the office to approve it from the job screen." />
+        )}
+        {/* Only mounted when asked for: the photos page has its own recorder. The server may ask too, if the setting changed since sign-in. */}
+        {form.status === 'pending' && (c.needsVoice || !!e('voice')) && (
+          <Field label="Voice note: why is it pending?" required error={c.hasVoice ? undefined : e('voice')} hint={c.hasVoice ? undefined : 'Tap record and say why the job can’t be finished today.'}>
+            <VoiceNotes visit={c.visit} />
+          </Field>
         )}
         {!cancelling && (
           <Field label="Action taken" required={form.status === 'completed'} error={e('action_taken_id')}>

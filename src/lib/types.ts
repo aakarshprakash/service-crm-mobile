@@ -16,6 +16,8 @@ export interface Tenant {
   currency: string;
   online_payments: boolean;
   require_signature?: boolean;
+  /** A voice note is needed to leave a job pending. Missing from servers before Jan 2027. */
+  require_voice_on_pending?: boolean;
 }
 
 export interface User {
